@@ -67,6 +67,7 @@ npm run build
 - `/consult?conversationId=:id`는 기존 대화의 유형과 순서가 보존된 메시지를 복원한다. 약 상세 왕복에도 같은 `conversationId`를 전달한다.
 - 사진 상담 목업은 선택 파일명과 식별 후보를 대화에 표시한다. 실제 파일 저장 키, 분석 결과 카드의 영속화 범위는 API 계약에서 확정한다.
 - 아이디 기억하기는 `iyagi.rememberedLoginId` 키를 사용하는 클라이언트 편의 기능이며 비밀번호나 세션 토큰을 저장하지 않는다.
+- 로그인 화면의 자동 로그인 선택값은 로그인 API의 `autoLogin` 필드로 전달한다. 현재 목업에서는 UI 상태만 제공하며 실제 세션 연장은 백엔드 연결 후 적용한다.
 
 ## 4. 데이터 모델과 ERD 매핑
 
@@ -144,6 +145,8 @@ POST   /api/users/me/profile-image
 GET    /api/users/me/consents
 POST   /api/users/me/consents
 ```
+
+기본 로그인 요청은 `loginId`, `password`, `autoLogin`을 전달한다. `autoLogin: true`이면 서버가 일반 세션보다 긴 만료 시각을 가진 세션을 발급하고, `false`이면 기본 세션 정책을 적용한다. 세션 토큰은 JavaScript에서 접근 가능한 `localStorage`에 저장하지 않고 `HttpOnly`, `Secure`, `SameSite` 속성을 적용한 쿠키로 전달하는 방식을 권장한다. 자동 로그인 세션도 로그아웃 시 서버에서 철회하고 쿠키를 만료시켜야 한다. 구체적인 기본·자동 로그인 유지 기간은 정책 확정 후 클라이언트와 OpenAPI 계약에 함께 반영한다.
 
 회원가입 요청에는 `loginId`, `email`, `password`, `fullName`, `nickname`, `age`, `gender`, `phoneNumber`, `regionCode`, 약관 종류별 `documentVersion`이 필요하다. 소셜 가입은 제공자가 전달하지 않은 필드만 추가 입력한다.
 
