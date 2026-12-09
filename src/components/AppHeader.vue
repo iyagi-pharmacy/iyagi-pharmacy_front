@@ -1,6 +1,25 @@
 <script setup lang="ts">
-import { RouterLink } from 'vue-router'
+import { onMounted, onUnmounted, ref, watch } from 'vue'
+import { RouterLink, useRoute } from 'vue-router'
 import BrandLogo from './BrandLogo.vue'
+
+const route = useRoute()
+const profileOpen = ref(false)
+const profileMenu = ref<HTMLElement | null>(null)
+const profileButton = ref<HTMLButtonElement | null>(null)
+const closeOnOutsideClick = (event: PointerEvent) => {
+  if (event.target instanceof Node && !profileMenu.value?.contains(event.target)) profileOpen.value = false
+}
+const closeOnFocusOut = (event: FocusEvent) => {
+  if (!(event.relatedTarget instanceof Node) || !profileMenu.value?.contains(event.relatedTarget)) profileOpen.value = false
+}
+const closeOnEscape = () => {
+  profileOpen.value = false
+  profileButton.value?.focus()
+}
+watch(() => route.fullPath, () => { profileOpen.value = false })
+onMounted(() => document.addEventListener('pointerdown', closeOnOutsideClick))
+onUnmounted(() => document.removeEventListener('pointerdown', closeOnOutsideClick))
 </script>
 
 <template>
@@ -13,7 +32,15 @@ import BrandLogo from './BrandLogo.vue'
         <RouterLink to="/pharmacies">약국 지도</RouterLink>
         <RouterLink to="/reservations">내 예약</RouterLink>
       </nav>
-      <RouterLink class="profile-link" to="/mypage" aria-label="마이페이지">김</RouterLink>
+      <div ref="profileMenu" class="profile-menu" @mouseenter="profileOpen=true" @mouseleave="profileOpen=false" @focusout="closeOnFocusOut" @keydown.esc.stop.prevent="closeOnEscape">
+        <button ref="profileButton" class="profile-link" type="button" aria-label="프로필 메뉴" aria-controls="profile-dropdown" :aria-expanded="profileOpen" @click="profileOpen=!profileOpen" @keydown.down.prevent="profileOpen=true">김</button>
+        <nav v-if="profileOpen" id="profile-dropdown" class="profile-dropdown" aria-label="계정 메뉴">
+          <div class="profile-options">
+            <RouterLink to="/mypage" @click="profileOpen=false">마이페이지</RouterLink>
+            <RouterLink to="/login" @click="profileOpen=false">로그아웃</RouterLink>
+          </div>
+        </nav>
+      </div>
     </div>
   </header>
 </template>
@@ -25,7 +52,13 @@ import BrandLogo from './BrandLogo.vue'
 .desktop-nav { display: flex; gap: 34px; font-size: 14px; font-weight: 600; }
 .desktop-nav a { padding: 24px 2px 21px; border-bottom: 3px solid transparent; }
 .desktop-nav a:hover, .desktop-nav a.router-link-active { border-bottom-color: var(--accent); }
-.profile-link { display: grid; width: 34px; height: 34px; place-items: center; justify-self: end; border-radius: 50%; background: #f4e3b7; font-weight: 800; }
+.profile-menu { position:relative; isolation:isolate; justify-self:end; }
+.profile-link { display: grid; width: 34px; height: 34px; padding:0; place-items: center; border:0; border-radius: 50%; background: #f4e3b7; font-weight: 800; }
+.profile-dropdown { position:absolute; top:100%; right:0; width:160px; padding-top:8px; }
+.profile-options { overflow:hidden; border:1px solid var(--border); border-radius:12px; background:var(--raised); box-shadow:var(--shadow); }
+.profile-dropdown a { display:block; padding:10px 18px; font-size:14px; font-weight:600; }
+.profile-dropdown a:hover,.profile-dropdown a:focus-visible { background:var(--tinted); }
+.profile-dropdown a:focus-visible { outline-offset:-3px; }
 @media (max-width: 720px) {
   .header-inner { display: flex; width: min(100% - 32px, 560px); height: 60px; justify-content: space-between; }
   .desktop-nav { display: none; }
