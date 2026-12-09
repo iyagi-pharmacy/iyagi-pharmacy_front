@@ -15,7 +15,7 @@ const next = () => {
   error.value = ''
   if (step.value === 0 && (!provider.value && (!form.loginId || !form.password) || !form.email)) error.value = '아이디, 비밀번호와 이메일을 입력해 주세요.'
   else if (step.value === 1 && (!form.fullName || !form.nickname || !form.gender)) error.value = '이름, 닉네임과 성별을 입력해 주세요.'
-  else if (step.value === 2 && (!form.phone || !form.region)) error.value = '전화번호와 기본 지역을 입력해 주세요.'
+  else if (step.value === 2 && (!form.phone.trim() || !form.region.trim())) error.value = '전화번호와 주소의 시·군·구를 입력해 주세요.'
   else if (step.value === 3 && (!form.terms || !form.privacy)) error.value = '필수 약관을 각각 확인해 주세요.'
   else step.value += 1
 }
@@ -43,7 +43,7 @@ const next = () => {
           </template>
           <template v-else-if="step===2">
             <div class="field"><label for="signup-phone">전화번호</label><input id="signup-phone" v-model="form.phone" class="input" inputmode="tel" placeholder="010-1234-5678" /></div>
-            <div class="field"><label for="signup-region">주소의 시·군·구</label><select id="signup-region" v-model="form.region" class="select"><option value="" disabled>기본 지역을 선택하세요</option><option>서울 영등포구</option><option>서울 구로구</option><option>경기 광명시</option></select></div>
+            <div class="field"><label for="signup-region">주소의 시·군·구</label><input id="signup-region" v-model.trim="form.region" class="input" type="text" autocomplete="address-level2" placeholder="시·군·구를 직접 입력하세요 (예: 서울 영등포구)" /></div>
           </template>
           <template v-else>
             <label class="consent-card"><input v-model="form.terms" type="checkbox" /><span><strong>이용약관 동의 (필수)</strong><small>서비스 이용에 필요한 기본 약관입니다.</small></span></label>
