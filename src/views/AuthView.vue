@@ -1,0 +1,45 @@
+<script setup lang="ts">
+import { ref } from 'vue'
+import { useRouter } from 'vue-router'
+import googleLogo from '../assets/social/google.svg'
+import kakaoLogo from '../assets/social/kakao.svg'
+import naverLogo from '../assets/social/naver.svg'
+import BrandLogo from '../components/BrandLogo.vue'
+const router = useRouter()
+const loginId = ref('')
+const password = ref('')
+</script>
+
+<template>
+  <main class="auth-page page">
+    <section class="auth-copy"><BrandLogo class="auth-logo" size="large" /><p class="eyebrow">우리 동네 건강 파트너</p><h1>약이 필요할 때,<br />가까운 약국과 연결해요.</h1><p>처방전 픽업 예약부터 복약 알림과 AI 약 상담까지 한곳에서 관리하세요.</p><div class="auth-benefits"><span>전자처방전 픽업 예약</span><span>약국과 1:1 예약 채팅</span><span>본인·가족 복약 관리</span></div></section>
+    <section class="auth-card card">
+      <p class="eyebrow">로그인</p><h2>다시 만나서 반가워요</h2>
+      <form class="stack" @submit.prevent="router.push('/')">
+        <div class="field"><label for="login-id">아이디</label><input id="login-id" v-model="loginId" class="input" autocomplete="username" placeholder="아이디를 입력하세요" /></div>
+        <div class="field"><label for="password">비밀번호</label><input id="password" v-model="password" class="input" type="password" autocomplete="current-password" placeholder="비밀번호를 입력하세요" /></div>
+        <label class="remember"><input type="checkbox" /> 아이디 기억하기</label>
+        <button class="btn btn--wide" type="submit">로그인</button>
+      </form>
+      <div class="social" aria-label="소셜 로그인">
+        <button class="social-button social-button--kakao" type="button" @click="router.push('/signup?provider=kakao')">
+          <img :src="kakaoLogo" alt="" /><span>카카오로 계속하기</span><i aria-hidden="true"></i>
+        </button>
+        <button class="social-button social-button--naver" type="button" @click="router.push('/signup?provider=naver')">
+          <img :src="naverLogo" alt="" /><span>네이버로 계속하기</span><i aria-hidden="true"></i>
+        </button>
+        <button class="social-button social-button--google" type="button" @click="router.push('/signup?provider=google')">
+          <img :src="googleLogo" alt="" /><span>Google로 계속하기</span><i aria-hidden="true"></i>
+        </button>
+      </div>
+      <RouterLink class="switch" to="/signup">처음 방문하셨나요? 회원가입</RouterLink>
+    </section>
+  </main>
+</template>
+
+<style scoped>
+.auth-page { display:grid; grid-template-columns:minmax(0,1fr) minmax(360px,480px); align-items:center; gap:80px; min-height:calc(100vh - 72px); }.auth-logo { margin-bottom:32px; }.auth-copy h1 { font-size:48px; line-height:1.16; letter-spacing:-.05em; }.auth-copy > p:not(.eyebrow) { max-width:500px; color:var(--muted); font-size:17px; }.auth-benefits { display:flex; flex-wrap:wrap; gap:8px; margin-top:28px; }.auth-benefits span { padding:9px 13px; border-radius:999px; background:var(--tinted); font-size:13px; font-weight:700; }
+.auth-card { padding:34px; }.auth-card h2 { margin-bottom:26px; }.remember,.consent { display:flex; gap:8px; color:var(--muted); font-size:13px; }.social { display:grid; gap:9px; margin-top:16px; padding-top:16px; border-top:1px solid var(--border); }.social-button { display:grid; grid-template-columns:24px 1fr 24px; align-items:center; min-height:48px; padding:0 16px; border:1px solid transparent; font-size:14px; font-weight:700; }.social-button img { display:block; width:20px; height:20px; object-fit:contain; }.social-button span { text-align:center; }.social-button i { width:20px; }.social-button--kakao { border-color:#fee500; border-radius:12px; background:#fee500; color:rgb(0 0 0 / 85%); }.social-button--kakao:hover { background:#f4dc00; }.social-button--naver { border-color:#03a94d; border-radius:8px; background:#03a94d; color:#fff; }.social-button--naver:hover { background:#029844; }.social-button--google { border-color:#747775; border-radius:8px; background:#fff; color:#1f1f1f; font-weight:500; }.social-button--google:hover { background:#f7f8f8; }.switch { width:100%; margin-top:18px; border:0; background:transparent; font-weight:700; text-decoration:underline; }
+@media (max-width:850px) { .auth-page { grid-template-columns:1fr; gap:34px; }.auth-copy { display:none; }.auth-card { width:min(100%,480px); margin:auto; } }
+@media (max-width:480px) { .auth-card { padding:24px 18px; }.auth-card .grid-2 { grid-template-columns:1fr; } }
+</style>

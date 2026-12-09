@@ -1,0 +1,84 @@
+export type UserRole = 'CONSUMER' | 'PHARMACY_STAFF'
+export type Gender = 'MALE' | 'FEMALE' | 'OTHER'
+export type PartnershipStatus = 'PENDING' | 'APPROVED' | 'REJECTED'
+export type ReservationStatus = 'PENDING' | 'CONFIRMED' | 'COMPLETED' | 'CANCELLED' | 'REJECTED'
+export type PaymentStatus = 'READY' | 'PAID' | 'FAILED' | 'REFUNDED'
+export type MedicationStatus = 'ACTIVE' | 'INACTIVE' | 'COMPLETED'
+export type ReminderType = 'MEDICATION_TIME' | 'DEPLETION' | 'EXPIRATION'
+export type ConversationType = 'SYMPTOM' | 'PHOTO' | 'INTERACTION'
+
+export interface UserSummary {
+  id: number
+  loginId: string
+  email: string
+  fullName: string
+  nickname: string
+  age: number
+  gender: Gender
+  phoneNumber: string
+  regionCode: string
+  role: UserRole
+  profileImageUrl?: string
+}
+
+export interface PharmacySummary {
+  id: number
+  name: string
+  address: string
+  phoneNumber: string
+  distanceMeters: number
+  businessHours: string
+  partnershipStatus: PartnershipStatus
+  pickupAvailable: boolean
+}
+
+export interface ReservationSummary {
+  id: number
+  reservationNumber: string
+  consumerId: number
+  pharmacyId: number
+  pharmacyName: string
+  pickupAt: string
+  status: ReservationStatus
+  prescriptionFileName: string
+  requestMemo?: string
+  confirmedAt?: string
+  completedAt?: string
+}
+
+export interface PaymentSummary {
+  id: number
+  reservationId: number
+  amount: number
+  status: PaymentStatus
+  paidAt?: string
+  refundedAmount?: number
+  refundedAt?: string
+}
+
+export interface MedicationProfileSummary { id: number; ownerUserId: number; name: string; relationship: string }
+export interface UserMedicationSummary {
+  id: number
+  profileId: number
+  drugProductId?: number
+  displayName: string
+  startedOn: string
+  endedOn?: string
+  prescribedDays?: number
+  expiresOn?: string
+  status: MedicationStatus
+}
+export interface ReminderSummary {
+  id: number
+  medicationId: number
+  type: ReminderType
+  localTime?: string
+  timezone: string
+  weekdays: number[]
+  enabled: boolean
+}
+export interface ConversationSummary { id: number; type: ConversationType; title: string; updatedAt: string }
+export interface ChatMessageSummary { id: number; roomId: number; senderUserId: number; content: string; sentAt: string }
+
+export interface ApiError { code: string; message: string; fieldErrors?: Record<string, string> }
+export interface PageResponse<T> { content: T[]; page: number; size: number; totalElements: number; totalPages: number }
