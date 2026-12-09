@@ -109,7 +109,7 @@
   - 최신 노션 ERD 15개 테이블: https://app.notion.com/p/4295c611991980dd8395c6471dee9153
   - 전자처방전 픽업 예약 발표 기획: https://app.notion.com/p/4255c611991980b5a1f9ecd09199a8ac
   - 추가된 내용: https://app.notion.com/p/42c5c611991980288ff7ef5e3a6c6033
-  - 최종 디자인: https://app.notion.com/p/42c5c6119919803ea085d0bd14ee3fcc
+  - 최종 디자인: https://www.figma.com/design/wtI4smo1cjpJ8Bo71PI2k2/%EB%8C%80%EB%A6%BC%EC%95%BD%EA%B5%AD-%EC%B5%9C%EC%A2%85-%EA%B4%80%ED%86%B5-?node-id=30-1614&p=f&t=SBjpWRg2xbhUj6f0-0
 
   ## 답변 방식
 
