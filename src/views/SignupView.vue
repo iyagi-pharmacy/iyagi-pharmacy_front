@@ -31,19 +31,19 @@ const next = () => {
         <p v-if="provider" class="provider-note">{{ provider }} 계정에서 받지 못한 정보를 추가로 입력해 주세요.</p>
         <form class="signup-form" @submit.prevent="next">
           <template v-if="step===0">
-            <div v-if="!provider" class="field"><label>아이디</label><input v-model="form.loginId" class="input" autocomplete="username" /></div>
-            <div v-if="!provider" class="field"><label>비밀번호</label><input v-model="form.password" class="input" type="password" autocomplete="new-password" /></div>
-            <div class="field"><label>이메일</label><input v-model="form.email" class="input" type="email" placeholder="haneul@example.com" /></div>
+            <div v-if="!provider" class="field"><label for="signup-login-id">아이디</label><input id="signup-login-id" v-model="form.loginId" class="input" autocomplete="username" /></div>
+            <div v-if="!provider" class="field"><label for="signup-password">비밀번호</label><input id="signup-password" v-model="form.password" class="input" type="password" autocomplete="new-password" /></div>
+            <div class="field"><label for="signup-email">이메일</label><input id="signup-email" v-model="form.email" class="input" type="email" placeholder="haneul@example.com" /></div>
           </template>
           <template v-else-if="step===1">
-            <div class="field"><label>프로필 사진 (선택)</label><FilePicker id="signup-profile" accept="image/*" hint="JPG 또는 PNG 한 개" @change="form.profile=$event" /></div>
-            <div class="grid-2"><div class="field"><label>이름</label><input v-model="form.fullName" class="input" /></div><div class="field"><label>닉네임</label><input v-model="form.nickname" class="input" /></div></div>
-            <div class="field"><label>나이</label><input v-model="form.age" class="input" type="number" min="1" max="120" /></div>
+            <div class="field"><label for="signup-profile">프로필 사진 (선택)</label><FilePicker id="signup-profile" accept="image/*" hint="JPG 또는 PNG 한 개" :initial-name="form.profile?.name" @change="form.profile=$event" /></div>
+            <div class="grid-2"><div class="field"><label for="signup-name">이름</label><input id="signup-name" v-model="form.fullName" class="input" /></div><div class="field"><label for="signup-nickname">닉네임</label><input id="signup-nickname" v-model="form.nickname" class="input" /></div></div>
+            <div class="field"><label for="signup-age">나이</label><input id="signup-age" v-model="form.age" class="input" type="number" min="1" max="120" /></div>
             <fieldset class="choice-group"><legend>성별</legend><label v-for="item in [{v:'MALE',l:'남성'},{v:'FEMALE',l:'여성'},{v:'OTHER',l:'선택 안 함'}]" :key="item.v" :class="{selected:form.gender===item.v}"><input v-model="form.gender" type="radio" :value="item.v" />{{ item.l }}</label></fieldset>
           </template>
           <template v-else-if="step===2">
-            <div class="field"><label>전화번호</label><input v-model="form.phone" class="input" inputmode="tel" placeholder="010-1234-5678" /></div>
-            <div class="field"><label>주소의 시·군·구</label><select v-model="form.region" class="select"><option value="" disabled>기본 지역을 선택하세요</option><option>서울 영등포구</option><option>서울 구로구</option><option>경기 광명시</option></select></div>
+            <div class="field"><label for="signup-phone">전화번호</label><input id="signup-phone" v-model="form.phone" class="input" inputmode="tel" placeholder="010-1234-5678" /></div>
+            <div class="field"><label for="signup-region">주소의 시·군·구</label><select id="signup-region" v-model="form.region" class="select"><option value="" disabled>기본 지역을 선택하세요</option><option>서울 영등포구</option><option>서울 구로구</option><option>경기 광명시</option></select></div>
           </template>
           <template v-else>
             <label class="consent-card"><input v-model="form.terms" type="checkbox" /><span><strong>이용약관 동의 (필수)</strong><small>서비스 이용에 필요한 기본 약관입니다.</small></span></label>

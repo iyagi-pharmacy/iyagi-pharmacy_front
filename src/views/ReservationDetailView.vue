@@ -7,11 +7,13 @@ import { reservations } from '../data/mockData'
 const route = useRoute()
 const saved = ref(false)
 const memo = ref('덴탈 마스크 1개 추가 요청')
-const reservation = computed(() => reservations.find((item) => item.id === route.params.id) ?? reservations[0]!)
+const reservation = computed(() => reservations.find((item) => item.id === route.params.id))
 </script>
 
 <template>
   <main class="page page--narrow">
+    <section v-if="!reservation" class="empty-state"><h1>예약 정보를 찾을 수 없어요</h1><p>요청한 예약 번호가 존재하지 않거나 접근할 수 없습니다.</p><RouterLink class="btn" to="/reservations">예약 목록으로</RouterLink></section>
+    <template v-else>
     <div class="detail-heading"><div><p class="eyebrow">예약 상세</p><h1 class="page-title">{{ reservation.pharmacy }}</h1><p class="page-lead">{{ reservation.date }} · {{ reservation.id }}</p></div><StatusBadge :status="reservation.status" /></div>
     <section class="progress-panel panel">
       <div class="step done"><span>1</span><strong>요청</strong></div><div class="line" :class="{ done: reservation.status !== 'pending' }"></div>
@@ -24,6 +26,7 @@ const reservation = computed(() => reservations.find((item) => item.id === route
     </div>
     <section class="source-note"><strong>공식 출처와 주의사항</strong><p>처방약 정보는 제품별 공식 허가 자료에서 확인할 수 있어요.</p></section>
     <div v-if="reservation.status === 'confirmed'" class="detail-actions"><RouterLink class="btn btn--secondary" :to="`/chat/${reservation.id}`">약국과 채팅</RouterLink><button class="btn">픽업 안내 확인</button></div>
+    </template>
   </main>
 </template>
 

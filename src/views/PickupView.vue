@@ -1,9 +1,12 @@
 <script setup lang="ts">
-import { ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import FilePicker from '../components/FilePicker.vue'
+import { pharmacies } from '../data/mockData'
 
+const route = useRoute()
 const router = useRouter()
+const pharmacy = computed(() => pharmacies.find((item) => item.id === String(route.params.pharmacyId ?? '1')))
 const prescription = ref<File | null>(null)
 const pickupAt = ref('2026-12-09T17:30')
 const memo = ref('')
@@ -12,6 +15,7 @@ const paymentFailed = ref(false)
 
 const onFile = (file: File | null) => { prescription.value = file }
 const submit = () => {
+  if (!pharmacy.value?.partner) { error.value = '픽업 가능한 제휴 약국을 다시 선택해 주세요.'; return }
   if (!prescription.value || !pickupAt.value) { error.value = '처방전과 픽업 시간을 모두 입력해 주세요.'; return }
   if (paymentFailed.value) { error.value = '테스트 결제에 실패했습니다. 입력 내용은 유지되니 다시 시도해 주세요.'; paymentFailed.value = false; return }
   router.push('/reservations/DL-1203')
@@ -20,7 +24,8 @@ const submit = () => {
 
 <template>
   <main class="page page--narrow">
-    <p class="eyebrow">한빛약국 픽업 예약</p><h1 class="page-title">처방약 픽업을 신청하세요</h1><p class="page-lead">전자처방전 한 개와 방문 가능한 시간을 등록해 주세요.</p>
+    <section v-if="!pharmacy" class="empty-state"><h1>약국 정보를 찾을 수 없어요</h1><p>약국 목록에서 픽업할 약국을 다시 선택해 주세요.</p><RouterLink class="btn" to="/pharmacies">약국 목록으로</RouterLink></section>
+    <template v-else><p class="eyebrow">{{ pharmacy.name }} 픽업 예약</p><h1 class="page-title">처방약 픽업을 신청하세요</h1><p class="page-lead">전자처방전 한 개와 방문 가능한 시간을 등록해 주세요.</p>
     <form class="pickup-form" @submit.prevent="submit">
       <section class="panel stack">
         <h2 class="section-title">예약 정보</h2>
@@ -29,11 +34,11 @@ const submit = () => {
         <div class="field"><label for="memo">추가 요청 메모</label><textarea id="memo" v-model="memo" class="textarea" placeholder="예: 덴탈 마스크 1개 추가 요청"></textarea></div>
       </section>
       <aside class="panel summary">
-        <h2 class="section-title">결제 정보</h2><div class="summary-row"><span>테스트 예약금</span><strong>5,000원</strong></div><div class="summary-row"><span>약국</span><strong>한빛약국</strong></div>
+        <h2 class="section-title">결제 정보</h2><div class="summary-row"><span>테스트 예약금</span><strong>5,000원</strong></div><div class="summary-row"><span>약국</span><strong>{{ pharmacy.name }}</strong></div>
         <label class="test-fail"><input v-model="paymentFailed" type="checkbox" /> 결제 실패 상태 테스트</label>
         <p v-if="error" class="form-error" role="alert">{{ error }}</p><button class="btn btn--wide" type="submit">테스트 결제 후 신청</button>
       </aside>
-    </form>
+    </form></template>
   </main>
 </template>
 

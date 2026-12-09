@@ -4,9 +4,10 @@ import MapMock from '../components/MapMock.vue'
 import { pharmacies } from '../data/mockData'
 
 const query = ref('')
-const selected = ref('한빛약국')
+const selectedId = ref('1')
 const onlyPartner = ref(false)
-const filtered = computed(() => pharmacies.filter((item) => (!onlyPartner.value || item.partner) && item.name.includes(query.value)))
+const filtered = computed(() => pharmacies.filter((item) => (!onlyPartner.value || item.partner) && `${item.name} ${item.region} ${item.address}`.includes(query.value.trim())))
+const selected = computed(() => pharmacies.find((item) => item.id === selectedId.value) ?? pharmacies[0]!)
 </script>
 
 <template>
@@ -17,14 +18,14 @@ const filtered = computed(() => pharmacies.filter((item) => (!onlyPartner.value 
         <div class="field"><label for="pharmacy-search">동네 또는 약국 검색</label><input id="pharmacy-search" v-model="query" class="input" placeholder="대림동 또는 약국명" /></div>
         <label class="check"><input v-model="onlyPartner" type="checkbox" /> 픽업 가능한 제휴 약국만 보기</label>
         <div class="result-list">
-          <button v-for="item in filtered" :key="item.name" :class="{ selected: selected === item.name }" @click="selected = item.name">
+          <button v-for="item in filtered" :key="item.id" :class="{ selected: selectedId === item.id }" @click="selectedId = item.id">
             <strong>{{ item.name }}</strong><span>{{ item.distance }} · {{ item.hours }}</span><em>{{ item.partner ? '픽업 가능' : '제휴 준비 중' }}</em>
           </button>
         </div>
       </aside>
       <section class="map-area">
-        <MapMock :selected="selected" />
-        <div class="selected-card card"><div><p class="eyebrow">선택한 약국</p><h2>{{ selected }}</h2><p>서울 영등포구 대림동 · 운영시간 오후 8시까지</p></div><div class="selected-actions"><RouterLink class="btn btn--secondary" to="/pharmacies/1">상세보기</RouterLink><RouterLink class="btn" to="/pickup">픽업 예약</RouterLink></div></div>
+        <MapMock :selected="selected.name" />
+        <div class="selected-card card"><div><p class="eyebrow">선택한 약국</p><h2>{{ selected.name }}</h2><p>{{ selected.address }} · {{ selected.hours }}</p></div><div class="selected-actions"><RouterLink class="btn btn--secondary" :to="`/pharmacies/${selected.id}`">상세보기</RouterLink><RouterLink v-if="selected.partner" class="btn" :to="`/pickup/${selected.id}`">픽업 예약</RouterLink><span v-else class="unavailable">제휴 준비 중</span></div></div>
       </section>
     </div>
   </main>
@@ -41,6 +42,7 @@ const filtered = computed(() => pharmacies.filter((item) => (!onlyPartner.value 
 .selected-card { display:flex; align-items:center; justify-content:space-between; gap:20px; margin-top:16px; padding:20px; }
 .selected-card h2 { margin-bottom:4px; font-size:20px; } .selected-card p { margin-bottom:0; color:var(--muted); }
 .selected-actions { display:flex; gap:8px; }.selected-actions a { display:grid; place-items:center; }
+.unavailable { align-self:center; color:var(--muted); font-weight:700; }
 @media (max-width:800px) { .pharmacy-layout { grid-template-columns:1fr; } .map-area { display:flex; flex-direction:column; } .map-area :deep(.map) { order:-1; } .result-list { max-height:310px; overflow:auto; } }
 @media (max-width:480px) { .selected-card { align-items:stretch; flex-direction:column; } .selected-actions { flex-direction:column; }.selected-card .btn { display:grid; place-items:center; } }
 </style>

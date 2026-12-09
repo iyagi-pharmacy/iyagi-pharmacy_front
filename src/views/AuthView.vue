@@ -6,8 +6,15 @@ import kakaoLogo from '../assets/social/kakao.svg'
 import naverLogo from '../assets/social/naver.svg'
 import BrandLogo from '../components/BrandLogo.vue'
 const router = useRouter()
-const loginId = ref('')
+const rememberedId = localStorage.getItem('iyagi.rememberedLoginId') ?? ''
+const loginId = ref(rememberedId)
 const password = ref('')
+const rememberLoginId = ref(Boolean(rememberedId))
+const submitLogin = () => {
+  if (rememberLoginId.value) localStorage.setItem('iyagi.rememberedLoginId', loginId.value)
+  else localStorage.removeItem('iyagi.rememberedLoginId')
+  router.push('/')
+}
 </script>
 
 <template>
@@ -15,10 +22,10 @@ const password = ref('')
     <section class="auth-copy"><BrandLogo class="auth-logo" size="large" /><p class="eyebrow">우리 동네 건강 파트너</p><h1>약이 필요할 때,<br />가까운 약국과 연결해요.</h1><p>처방전 픽업 예약부터 복약 알림과 AI 약 상담까지 한곳에서 관리하세요.</p><div class="auth-benefits"><span>전자처방전 픽업 예약</span><span>약국과 1:1 예약 채팅</span><span>본인·가족 복약 관리</span></div></section>
     <section class="auth-card card">
       <p class="eyebrow">로그인</p><h2>다시 만나서 반가워요</h2>
-      <form class="stack" @submit.prevent="router.push('/')">
+      <form class="stack" @submit.prevent="submitLogin">
         <div class="field"><label for="login-id">아이디</label><input id="login-id" v-model="loginId" class="input" autocomplete="username" placeholder="아이디를 입력하세요" /></div>
         <div class="field"><label for="password">비밀번호</label><input id="password" v-model="password" class="input" type="password" autocomplete="current-password" placeholder="비밀번호를 입력하세요" /></div>
-        <label class="remember"><input type="checkbox" /> 아이디 기억하기</label>
+        <label class="remember"><input v-model="rememberLoginId" type="checkbox" /> 아이디 기억하기</label>
         <button class="btn btn--wide" type="submit">로그인</button>
       </form>
       <div class="social" aria-label="소셜 로그인">
