@@ -10,6 +10,7 @@ const rememberedId = localStorage.getItem('iyagi.rememberedLoginId') ?? ''
 const loginId = ref(rememberedId)
 const password = ref('')
 const rememberLoginId = ref(Boolean(rememberedId))
+const autoLogin = ref(false)
 const submitLogin = () => {
   if (rememberLoginId.value) localStorage.setItem('iyagi.rememberedLoginId', loginId.value)
   else localStorage.removeItem('iyagi.rememberedLoginId')
@@ -54,9 +55,14 @@ const submitLogin = () => {
             placeholder="비밀번호를 입력하세요"
           />
         </div>
-        <label class="remember"
-          ><input v-model="rememberLoginId" type="checkbox" /> 아이디 기억하기</label
-        >
+        <div class="login-options">
+          <label class="remember"
+            ><input v-model="rememberLoginId" type="checkbox" /> 아이디 기억하기</label
+          >
+          <label class="remember"
+            ><input v-model="autoLogin" type="checkbox" /> 자동 로그인</label
+          >
+        </div>
         <button class="btn btn--wide" type="submit">로그인</button>
       </form>
       <div class="social" aria-label="소셜 로그인">
@@ -130,9 +136,15 @@ const submitLogin = () => {
 .remember,
 .consent {
   display: flex;
+  align-items: center;
   gap: 8px;
   color: var(--muted);
   font-size: 13px;
+}
+.login-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 24px;
 }
 .social {
   display: grid;
