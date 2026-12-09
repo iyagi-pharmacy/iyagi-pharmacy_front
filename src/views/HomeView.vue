@@ -3,6 +3,7 @@ import { ref } from 'vue'
 import { useRouter } from 'vue-router'
 import MapMock from '../components/MapMock.vue'
 import StatusBadge from '../components/StatusBadge.vue'
+import IconPill from '../components/icons/IconPill.vue'
 import { pharmacies } from '../data/mockData'
 
 const router = useRouter()
@@ -37,7 +38,7 @@ const submitSearch = () => router.push({ path: '/consult', query: { q: query.val
       <div class="section-heading"><div><p class="eyebrow">오늘 바로 예약</p><h2 class="section-title">가까운 약국</h2></div><RouterLink to="/pharmacies">더 찾아보기</RouterLink></div>
       <div class="pharmacy-list">
         <RouterLink v-for="pharmacy in pharmacies.slice(0, 2)" :key="pharmacy.name" to="/pharmacies" class="pharmacy-row">
-          <span class="plus">+</span><span><strong>{{ pharmacy.name }}</strong><small>{{ pharmacy.distance }} · {{ pharmacy.hours }} · 제휴 약국</small></span><span class="details">상세보기</span>
+          <span class="pharmacy-icon"><IconPill /></span><span><strong>{{ pharmacy.name }}</strong><small>{{ pharmacy.distance }} · {{ pharmacy.hours }} · 제휴 약국</small></span><span class="details">상세보기</span>
         </RouterLink>
       </div>
     </section>
@@ -70,7 +71,8 @@ const submitSearch = () => router.push({ path: '/consult', query: { q: query.val
 .pharmacy-list { border-top:1px solid var(--border); }
 .pharmacy-row { display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:14px; padding:20px 4px; border-bottom:1px solid var(--border); }
 .pharmacy-row small { display:block; margin-top:4px; color:var(--muted); overflow-wrap:anywhere; }
-.plus { display:grid; width:28px; height:28px; place-items:center; border:1px solid var(--brand); border-radius:50%; }
+.pharmacy-icon { display:grid; width:44px; height:44px; place-items:center; border-radius:12px; background:var(--tinted); }
+.pharmacy-icon svg { width:32px; height:32px; }
 .details { font-size:13px; font-weight:700; }
 .reservation-card { display:grid; grid-template-columns:minmax(0,1fr) minmax(280px,360px); align-items:center; gap:40px; padding:26px; }
 .reservation-card h3 { margin:14px 0 5px; } .reservation-card p { margin:0; color:var(--muted); }
