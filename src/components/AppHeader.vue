@@ -4,6 +4,8 @@ import { RouterLink, useRoute } from 'vue-router'
 import BrandLogo from './BrandLogo.vue'
 
 const route = useRoute()
+// 실제 세션 API가 연결되기 전까지 모든 사용자는 로그아웃 상태에서 시작한다.
+const isLoggedIn = ref(false)
 const openMode = ref<'hover' | 'click' | null>(null)
 const profileOpen = computed(() => openMode.value !== null)
 const profileMenu = ref<HTMLElement | null>(null)
@@ -59,7 +61,9 @@ onUnmounted(() => document.removeEventListener('pointerdown', closeOnOutsideClic
         <RouterLink to="/pharmacies">약국 지도</RouterLink>
         <RouterLink to="/reservations">내 예약</RouterLink>
       </nav>
+      <RouterLink v-if="!isLoggedIn" class="login-link" to="/login">로그인</RouterLink>
       <div
+        v-else
         ref="profileMenu"
         class="profile-menu"
         @mouseenter="openOnHover"
@@ -136,6 +140,20 @@ onUnmounted(() => document.removeEventListener('pointerdown', closeOnOutsideClic
   position: relative;
   isolation: isolate;
   justify-self: end;
+}
+.login-link {
+  justify-self: end;
+  padding: 9px 16px;
+  border: 1px solid var(--brand);
+  border-radius: 8px;
+  color: var(--brand);
+  font-size: 14px;
+  font-weight: 800;
+}
+.login-link:hover,
+.login-link.router-link-active {
+  background: var(--brand);
+  color: white;
 }
 .profile-link {
   display: grid;
