@@ -1,18 +1,25 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { RouterLink, useRoute } from 'vue-router'
+import { storeToRefs } from 'pinia'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
+import { useAuthStore } from '../stores/auth'
 import BrandLogo from './BrandLogo.vue'
 
 const route = useRoute()
-// 실제 세션 API가 연결되기 전까지 모든 사용자는 로그아웃 상태에서 시작한다.
-const isLoggedIn = ref(false)
+const router = useRouter()
+const auth = useAuthStore()
+const { user, isLoggedIn, isStaff, homePath } = storeToRefs(auth)
 const openMode = ref<'hover' | 'click' | null>(null)
+const logoutError = ref('')
+const loggingOut = ref(false)
 const profileOpen = computed(() => openMode.value !== null)
+const profileInitial = computed(() => user.value?.nickname?.trim().charAt(0) || '나')
 const profileMenu = ref<HTMLElement | null>(null)
 const profileButton = ref<HTMLButtonElement | null>(null)
 
 const closeProfile = () => {
   openMode.value = null
+  logoutError.value = ''
 }
 
 const openOnHover = () => {
@@ -44,6 +51,21 @@ const closeOnEscape = () => {
   profileButton.value?.focus()
 }
 
+const submitLogout = async () => {
+  if (loggingOut.value) return
+  loggingOut.value = true
+  logoutError.value = ''
+  try {
+    await auth.logout()
+    closeProfile()
+    await router.replace('/login')
+  } catch {
+    logoutError.value = '로그아웃하지 못했습니다. 잠시 후 다시 시도해주세요.'
+  } finally {
+    loggingOut.value = false
+  }
+}
+
 watch(() => route.fullPath, closeProfile)
 onMounted(() => document.addEventListener('pointerdown', closeOnOutsideClick))
 onUnmounted(() => document.removeEventListener('pointerdown', closeOnOutsideClick))
@@ -52,16 +74,22 @@ onUnmounted(() => document.removeEventListener('pointerdown', closeOnOutsideClic
 <template>
   <header class="site-header">
     <div class="header-inner">
-      <RouterLink class="brand" to="/" aria-label="AI약이 홈"
+      <RouterLink class="brand" :to="isLoggedIn ? homePath : '/login'" aria-label="AI약이 홈"
         ><BrandLogo size="small"
       /></RouterLink>
-      <nav class="desktop-nav" aria-label="주요 메뉴">
+      <nav v-if="isLoggedIn && !isStaff" class="desktop-nav" aria-label="주요 메뉴">
         <RouterLink to="/consult">AI 상담</RouterLink>
         <RouterLink to="/medications">내 약</RouterLink>
         <RouterLink to="/pharmacies">약국 지도</RouterLink>
         <RouterLink to="/reservations">내 예약</RouterLink>
       </nav>
-      <RouterLink v-if="!isLoggedIn" class="login-link" to="/login">로그인</RouterLink>
+      <nav v-else-if="isLoggedIn" class="desktop-nav" aria-label="약국 업무 메뉴">
+        <RouterLink to="/staff">예약 관리</RouterLink>
+      </nav>
+      <div v-if="!isLoggedIn" class="guest-actions">
+        <RouterLink class="signup-link" to="/signup">회원가입</RouterLink>
+        <RouterLink class="login-link" to="/login">로그인</RouterLink>
+      </div>
       <div
         v-else
         ref="profileMenu"
@@ -81,7 +109,7 @@ onUnmounted(() => document.removeEventListener('pointerdown', closeOnOutsideClic
           @click="toggleProfile"
           @keydown.down.prevent="openMode = 'click'"
         >
-          김
+          {{ profileInitial }}
         </button>
 
         <nav
@@ -91,8 +119,12 @@ onUnmounted(() => document.removeEventListener('pointerdown', closeOnOutsideClic
           aria-label="계정 메뉴"
         >
           <div class="profile-options">
-            <RouterLink to="/mypage" @click="closeProfile">마이페이지</RouterLink>
-            <RouterLink to="/login" @click="closeProfile">로그아웃</RouterLink>
+            <RouterLink v-if="!isStaff" to="/mypage" @click="closeProfile">마이페이지</RouterLink>
+            <RouterLink v-else to="/staff" @click="closeProfile">약국 관리</RouterLink>
+            <button type="button" :disabled="loggingOut" @click="submitLogout">
+              {{ loggingOut ? '로그아웃 중...' : '로그아웃' }}
+            </button>
+            <p v-if="logoutError" class="logout-error" role="alert">{{ logoutError }}</p>
           </div>
         </nav>
       </div>
@@ -141,6 +173,18 @@ onUnmounted(() => document.removeEventListener('pointerdown', closeOnOutsideClic
   isolation: isolate;
   justify-self: end;
 }
+.guest-actions {
+  display: flex;
+  align-items: center;
+  justify-self: end;
+  gap: 8px;
+}
+.signup-link {
+  padding: 9px 12px;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 700;
+}
 .login-link {
   justify-self: end;
   padding: 9px 16px;
@@ -180,18 +224,37 @@ onUnmounted(() => document.removeEventListener('pointerdown', closeOnOutsideClic
   background: var(--raised);
   box-shadow: var(--shadow);
 }
-.profile-dropdown a {
+.profile-dropdown a,
+.profile-dropdown button {
   display: block;
+  width: 100%;
   padding: 10px 18px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
   font-size: 14px;
   font-weight: 600;
+  text-align: left;
 }
 .profile-dropdown a:hover,
-.profile-dropdown a:focus-visible {
+.profile-dropdown a:focus-visible,
+.profile-dropdown button:hover,
+.profile-dropdown button:focus-visible {
   background: var(--tinted);
 }
-.profile-dropdown a:focus-visible {
+.profile-dropdown a:focus-visible,
+.profile-dropdown button:focus-visible {
   outline-offset: -3px;
+}
+.profile-dropdown button:disabled {
+  cursor: wait;
+  opacity: 0.65;
+}
+.logout-error {
+  margin: 0;
+  padding: 8px 12px 12px;
+  color: #a33226;
+  font-size: 12px;
 }
 @media (max-width: 720px) {
   .header-inner {

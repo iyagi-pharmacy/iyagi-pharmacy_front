@@ -1,12 +1,23 @@
-import { createRouter, createWebHistory } from 'vue-router'
+import { createRouter, createWebHistory, type RouteLocationNormalized } from 'vue-router'
 import HomeView from '../views/HomeView.vue'
+import pinia from '../stores'
+import { useAuthStore } from '../stores/auth'
+import type { UserRole } from '../types/contracts'
+
+declare module 'vue-router' {
+  interface RouteMeta {
+    public?: boolean
+    guestOnly?: boolean
+    roles?: UserRole[]
+  }
+}
 
 const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
   routes: [
-    { path: '/', name: 'home', component: HomeView },
-    { path: '/login', name: 'login', component: () => import('../views/AuthView.vue') },
-    { path: '/signup', name: 'signup', component: () => import('../views/SignupView.vue') },
+    { path: '/', name: 'home', component: HomeView, meta: { roles: ['CONSUMER'] } },
+    { path: '/login', name: 'login', component: () => import('../views/AuthView.vue'), meta: { public: true, guestOnly: true } },
+    { path: '/signup', name: 'signup', component: () => import('../views/SignupView.vue'), meta: { public: true, guestOnly: true } },
     { path: '/pharmacies', name: 'pharmacies', component: () => import('../views/PharmacyMapView.vue') },
     { path: '/pharmacies/:id', name: 'pharmacy-detail', component: () => import('../views/PharmacyDetailView.vue') },
     { path: '/pickup/:pharmacyId?', name: 'pickup', component: () => import('../views/PickupView.vue') },
@@ -24,13 +35,46 @@ const router = createRouter({
     { path: '/reminders/new', name: 'reminder-new', component: () => import('../views/RemindersView.vue') },
     { path: '/reminders/:id/edit', name: 'reminder-edit', component: () => import('../views/RemindersView.vue') },
     { path: '/mypage', name: 'mypage', component: () => import('../views/MyPageView.vue') },
-    { path: '/staff/login', name: 'staff-login', component: () => import('../views/StaffLoginView.vue') },
-    { path: '/staff', name: 'staff', component: () => import('../views/StaffView.vue') },
-    { path: '/staff/reservations/:id', name: 'staff-reservation', component: () => import('../views/StaffReservationView.vue') },
-    { path: '/staff/chat/:id', name: 'staff-chat', component: () => import('../views/ChatView.vue') },
+    { path: '/staff/login', redirect: '/login' },
+    { path: '/staff', name: 'staff', component: () => import('../views/StaffView.vue'), meta: { roles: ['PHARMACY_STAFF'] } },
+    { path: '/staff/reservations/:id', name: 'staff-reservation', component: () => import('../views/StaffReservationView.vue'), meta: { roles: ['PHARMACY_STAFF'] } },
+    { path: '/staff/chat/:id', name: 'staff-chat', component: () => import('../views/ChatView.vue'), meta: { roles: ['PHARMACY_STAFF'] } },
     { path: '/chat/:id', name: 'chat', component: () => import('../views/ChatView.vue') },
     { path: '/:pathMatch(.*)*', redirect: '/' },
   ],
+})
+
+function requestedPath(to: RouteLocationNormalized) {
+  return to.fullPath !== '/login' ? to.fullPath : undefined
+}
+
+router.beforeEach(async (to) => {
+  const auth = useAuthStore(pinia)
+
+  try {
+    await auth.initialize()
+  } catch {
+    auth.clearSession()
+  }
+
+  if (to.meta.public) {
+    if (to.meta.guestOnly && auth.isLoggedIn) return auth.homePath
+    return true
+  }
+
+  if (!auth.isLoggedIn) {
+    return {
+      name: 'login',
+      query: {
+        redirect: requestedPath(to),
+        reason: auth.lastAuthErrorCode === 'SESSION_EXPIRED' ? 'session-expired' : undefined,
+      },
+    }
+  }
+
+  if (to.meta.roles && !to.meta.roles.includes(auth.user!.role)) return auth.homePath
+  if (auth.isStaff && !to.path.startsWith('/staff')) return '/staff'
+  return true
 })
 
 export default router
