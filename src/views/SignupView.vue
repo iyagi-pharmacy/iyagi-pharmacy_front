@@ -39,11 +39,13 @@ const resendAvailableAt = ref(0)
 const codeRemainingSeconds = ref(0)
 const resendRemainingSeconds = ref(0)
 let emailTimer: number | undefined
+let emailRequestGeneration = 0
 const isCheckingNickname = ref(false)
 const nicknameChecked = ref('')
 const nicknameMessage = ref('')
 const nicknameAvailable = ref(false)
 const profilePreviewUrl = ref('')
+const profilePicker = ref<{ restore: (file: File | null) => void } | null>(null)
 const provinces = ref<RegionOption[]>([])
 const districts = ref<RegionOption[]>([])
 const selectedProvinceCode = ref('')
@@ -51,6 +53,7 @@ const isLoadingProvinces = ref(false)
 const isLoadingDistricts = ref(false)
 const provinceError = ref('')
 const districtError = ref('')
+let districtRequestGeneration = 0
 
 const passwordValid = computed(() => /^(?=.*[a-z])(?=.*[A-Z])(?=.*[^A-Za-z0-9\s]).{8,}$/.test(form.password))
 const emailValid = computed(() => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim()))
@@ -96,18 +99,29 @@ const loadProvinces = async () => {
 
 // 시·도가 바뀌면 이전 시·군·구 코드를 폐기하고 선택한 상위 코드의 목록만 조회한다.
 const onProvinceChange = async () => {
+  const requestGeneration = ++districtRequestGeneration
+  const provinceCode = selectedProvinceCode.value
   form.regionCode = ''
   districts.value = []
   districtError.value = ''
-  if (!selectedProvinceCode.value) return
+  if (!provinceCode) {
+    isLoadingDistricts.value = false
+    return
+  }
   isLoadingDistricts.value = true
   try {
-    const response = await fetch(`/api/regions/districts?provinceCode=${encodeURIComponent(selectedProvinceCode.value)}`)
-    districts.value = await readRegionResponse(response, 'districts')
-    if (districts.value.length === 0) districtError.value = '선택한 시·도에 등록된 시·군·구가 없어요.'
+    const response = await fetch(`/api/regions/districts?provinceCode=${encodeURIComponent(provinceCode)}`)
+    const requestedDistricts = await readRegionResponse(response, 'districts')
+    // 늦게 도착한 이전 시·도의 응답은 현재 선택의 목록을 덮어쓰지 않는다.
+    if (requestGeneration !== districtRequestGeneration || selectedProvinceCode.value !== provinceCode) return
+    districts.value = requestedDistricts
+    if (requestedDistricts.length === 0) districtError.value = '선택한 시·도에 등록된 시·군·구가 없어요.'
   } catch (requestError) {
+    if (requestGeneration !== districtRequestGeneration || selectedProvinceCode.value !== provinceCode) return
     districtError.value = requestError instanceof Error ? requestError.message : '시·군·구 목록을 불러오지 못했어요.'
-  } finally { isLoadingDistricts.value = false }
+  } finally {
+    if (requestGeneration === districtRequestGeneration && selectedProvinceCode.value === provinceCode) isLoadingDistricts.value = false
+  }
 }
 
 // 아이디가 변경되면 이전 중복 확인 결과를 무효화한다.
@@ -138,6 +152,10 @@ const checkLoginId = async () => {
 
 // 이메일이 변경되면 이전 코드와 소유 확인 토큰을 함께 폐기한다.
 const onEmailInput = () => {
+  // 이메일 변경 이전에 시작한 발송·확인 응답이 새 이메일 상태를 변경하지 못하게 한다.
+  emailRequestGeneration += 1
+  isSendingEmailCode.value = false
+  isConfirmingEmailCode.value = false
   form.emailVerificationToken = ''
   emailVerifiedFor.value = ''
   if (form.email.trim() !== emailCodeSentTo.value) {
@@ -222,8 +240,16 @@ const checkNickname = async () => {
 // 사진 선택 직후 형식과 용량을 검증하고 유효한 파일만 미리보기와 요청에 유지한다.
 const onProfileChange = (file: File | null) => {
   error.value = ''
-  if (file && !['image/jpeg', 'image/png'].includes(file.type)) { error.value = '프로필 사진은 JPG 또는 PNG 파일만 선택할 수 있어요.'; return }
-  if (file && file.size > MAX_PROFILE_IMAGE_SIZE) { error.value = '프로필 사진은 최대 5MB까지 업로드할 수 있어요.'; return }
+  if (file && !['image/jpeg', 'image/png'].includes(file.type)) {
+    error.value = '프로필 사진은 JPG 또는 PNG 파일만 선택할 수 있어요.'
+    profilePicker.value?.restore(form.profile)
+    return
+  }
+  if (file && file.size > MAX_PROFILE_IMAGE_SIZE) {
+    error.value = '프로필 사진은 최대 5MB까지 업로드할 수 있어요.'
+    profilePicker.value?.restore(form.profile)
+    return
+  }
   if (profilePreviewUrl.value) URL.revokeObjectURL(profilePreviewUrl.value)
   form.profile = file
   profilePreviewUrl.value = file ? URL.createObjectURL(file) : ''
@@ -241,11 +267,13 @@ const postJson = async (url: string, body: object) => {
 const sendEmailVerification = async () => {
   const email = form.email.trim()
   if (!emailValid.value) return
+  const requestGeneration = emailRequestGeneration
   isSendingEmailCode.value = true
   emailVerificationMessage.value = ''
   emailAlreadyRegistered.value = false
   try {
     const result = await postJson(EMAIL_VERIFICATIONS_URL, { email })
+    if (requestGeneration !== emailRequestGeneration || form.email.trim() !== email) return
     if (result.response.ok && result.body.success === true) {
       emailCodeSentTo.value = email
       emailVerificationCode.value = ''
@@ -255,18 +283,23 @@ const sendEmailVerification = async () => {
       emailAlreadyRegistered.value = result.response.status === 409 && result.body.code === 'AUTH_002'
       emailVerificationMessage.value = result.body.message || '인증 코드 발송에 실패했어요.'
     }
-  } catch { emailVerificationMessage.value = '이메일 인증 서버에 연결할 수 없어요.' }
-  finally { isSendingEmailCode.value = false }
+  } catch {
+    if (requestGeneration === emailRequestGeneration && form.email.trim() === email) emailVerificationMessage.value = '이메일 인증 서버에 연결할 수 없어요.'
+  } finally {
+    if (requestGeneration === emailRequestGeneration && form.email.trim() === email) isSendingEmailCode.value = false
+  }
 }
 
 const confirmEmailVerification = async () => {
   const email = form.email.trim()
   const code = emailVerificationCode.value.trim()
   if (!code || emailCodeSentTo.value !== email) return
+  const requestGeneration = emailRequestGeneration
   isConfirmingEmailCode.value = true
   emailVerificationMessage.value = ''
   try {
     const result = await postJson(EMAIL_VERIFICATION_CONFIRM_URL, { email, code })
+    if (requestGeneration !== emailRequestGeneration || form.email.trim() !== email) return
     const token = result.body.data?.emailVerificationToken
     if (result.response.ok && result.body.success === true && typeof token === 'string' && token) {
       form.emailVerificationToken = token
@@ -274,8 +307,11 @@ const confirmEmailVerification = async () => {
       emailVerificationMessage.value = result.body.message || '이메일 인증을 완료했어요.'
       stopEmailTimer()
     } else emailVerificationMessage.value = result.body.message || '인증 코드를 확인해 주세요.'
-  } catch { emailVerificationMessage.value = '이메일 인증 확인 서버에 연결할 수 없어요.' }
-  finally { isConfirmingEmailCode.value = false }
+  } catch {
+    if (requestGeneration === emailRequestGeneration && form.email.trim() === email) emailVerificationMessage.value = '이메일 인증 확인 서버에 연결할 수 없어요.'
+  } finally {
+    if (requestGeneration === emailRequestGeneration && form.email.trim() === email) isConfirmingEmailCode.value = false
+  }
 }
 const getErrorMessage = (status: number, body: ErrorResponse) => {
   if (status === 409 && body.code === 'AUTH_001') return '이미 사용 중인 아이디예요. 다른 아이디를 입력해 주세요.'
@@ -349,7 +385,7 @@ onMounted(loadProvinces)
           </template>
           <template v-else-if="step === 1">
             <div class="profile-preview"><img v-if="profilePreviewUrl" :src="profilePreviewUrl" alt="선택한 프로필 사진 미리보기" /><div v-else class="default-avatar" role="img" aria-label="기본 프로필 이미지"><span class="avatar-head"></span><span class="avatar-body"></span></div></div>
-            <div class="field"><label for="signup-profile">프로필 사진 (선택)</label><FilePicker id="signup-profile" accept="image/jpeg,image/png" hint="JPG 또는 PNG 한 장 · 최대 5MB" :initial-name="form.profile?.name" @change="onProfileChange" /></div>
+            <div class="field"><label for="signup-profile">프로필 사진 (선택)</label><FilePicker id="signup-profile" ref="profilePicker" accept="image/jpeg,image/png" hint="JPG 또는 PNG 한 장 · 최대 5MB" :initial-name="form.profile?.name" @change="onProfileChange" /></div>
             <div class="grid-2"><div class="field"><label for="signup-name">이름</label><input id="signup-name" v-model="form.fullName" class="input" /><small :class="['field-message', { valid: nameValid, empty: !form.fullName }]">{{ form.fullName ? (nameValid ? '사용 가능한 이름입니다.' : '숫자 없이 두 글자 이상 입력해 주세요.') : '이름 검증 안내' }}</small></div><div class="field"><label for="signup-nickname">닉네임</label><div class="input-action"><input id="signup-nickname" v-model="form.nickname" class="input" @input="onNicknameInput" /><button class="btn btn--secondary" type="button" :disabled="!nicknameValid || isCheckingNickname" @click="checkNickname">{{ isCheckingNickname ? '확인 중' : '중복 확인' }}</button></div><small aria-live="polite" :class="['field-message', { valid: nicknameConfirmed, empty: !nicknameMessage }]">{{ nicknameMessage || '닉네임 중복 확인 안내' }}</small></div></div>
             <div class="field"><label for="signup-age">나이</label><input id="signup-age" v-model.number="form.age" class="input" type="number" min="1" max="120" /><small :class="['field-message', { valid: ageValid, empty: ageValid }]">{{ ageValid ? '나이 검증 안내' : '나이는 1부터 120 사이의 정수로 입력해 주세요.' }}</small></div>
             <fieldset class="choice-group"><legend>성별</legend><label v-for="item in [{ v: 'MALE', l: '남성' }, { v: 'FEMALE', l: '여성' }, { v: 'OTHER', l: '비밀' }]" :key="item.v" :class="{ selected: form.gender === item.v }"><input v-model="form.gender" type="radio" :value="item.v" />{{ item.l }}</label></fieldset>
