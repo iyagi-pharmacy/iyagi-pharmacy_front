@@ -21,6 +21,14 @@ const clear = () => {
   if (input.value) input.value.value = ''
   emit('change', null)
 }
+
+// 부모가 파일을 거부하면 선택기 표시도 마지막 승인 파일로 되돌릴 수 있게 한다.
+const restore = (approvedFile: File | null) => {
+  file.value = approvedFile
+  if (input.value) input.value.value = ''
+}
+
+defineExpose({ restore })
 </script>
 
 <template>
