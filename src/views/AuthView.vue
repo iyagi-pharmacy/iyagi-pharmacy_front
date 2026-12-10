@@ -7,10 +7,29 @@ import naverLogo from '../assets/social/naver.svg'
 import BrandLogo from '../components/BrandLogo.vue'
 import { AuthApiError, useAuthStore } from '../stores/auth'
 
+const REMEMBERED_LOGIN_ID_KEY = 'iyagi.rememberedLoginId'
+
+const readRememberedLoginId = () => {
+  try {
+    return localStorage.getItem(REMEMBERED_LOGIN_ID_KEY) ?? ''
+  } catch {
+    return ''
+  }
+}
+
+const updateRememberedLoginId = (remember: boolean, loginId: string) => {
+  try {
+    if (remember) localStorage.setItem(REMEMBERED_LOGIN_ID_KEY, loginId)
+    else localStorage.removeItem(REMEMBERED_LOGIN_ID_KEY)
+  } catch {
+    // 저장소 오류는 이미 성공한 인증과 이후 화면 이동을 중단하지 않는다.
+  }
+}
+
 const router = useRouter()
 const route = useRoute()
 const auth = useAuthStore()
-const rememberedId = localStorage.getItem('iyagi.rememberedLoginId') ?? ''
+const rememberedId = readRememberedLoginId()
 const loginId = ref(rememberedId)
 const password = ref('')
 const rememberLoginId = ref(Boolean(rememberedId))
@@ -44,8 +63,7 @@ const submitLogin = async () => {
       password: password.value,
       autoLogin: autoLogin.value,
     })
-    if (rememberLoginId.value) localStorage.setItem('iyagi.rememberedLoginId', normalizedLoginId)
-    else localStorage.removeItem('iyagi.rememberedLoginId')
+    updateRememberedLoginId(rememberLoginId.value, normalizedLoginId)
 
     const roleHome = user.role === 'PHARMACY_STAFF' ? '/staff' : '/'
     await router.replace(getSafeRedirect() || roleHome)

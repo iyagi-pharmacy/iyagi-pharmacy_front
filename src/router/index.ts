@@ -18,6 +18,7 @@ const router = createRouter({
     { path: '/', name: 'home', component: HomeView, meta: { roles: ['CONSUMER'] } },
     { path: '/login', name: 'login', component: () => import('../views/AuthView.vue'), meta: { public: true, guestOnly: true } },
     { path: '/signup', name: 'signup', component: () => import('../views/SignupView.vue'), meta: { public: true, guestOnly: true } },
+    { path: '/session-error', name: 'session-error', component: () => import('../views/SessionErrorView.vue'), meta: { public: true } },
     { path: '/pharmacies', name: 'pharmacies', component: () => import('../views/PharmacyMapView.vue') },
     { path: '/pharmacies/:id', name: 'pharmacy-detail', component: () => import('../views/PharmacyDetailView.vue') },
     { path: '/pickup/:pharmacyId?', name: 'pickup', component: () => import('../views/PickupView.vue') },
@@ -50,11 +51,18 @@ function requestedPath(to: RouteLocationNormalized) {
 
 router.beforeEach(async (to) => {
   const auth = useAuthStore(pinia)
+  const retryFailedCheck = Boolean(auth.initializationError && to.name !== 'session-error')
 
   try {
-    await auth.initialize()
+    // 로그인·회원가입 진입 시 서버 세션을 다시 확인해 만료된 메모리 상태를 제거한다.
+    await auth.initialize(to.meta.guestOnly === true || retryFailedCheck)
   } catch {
-    auth.clearSession()
+    // 아래에서 세션 조회 실패 화면으로 이동하며 기존 인증 상태는 확정하지 않는다.
+  }
+
+  if (auth.initializationError) {
+    if (to.name === 'session-error') return true
+    return { name: 'session-error', query: { redirect: to.fullPath } }
   }
 
   if (to.meta.public) {

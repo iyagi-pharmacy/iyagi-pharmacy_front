@@ -74,6 +74,7 @@ export const useAuthStore = defineStore('auth', () => {
   const user = ref<AuthUser | null>(null)
   const initialized = ref(false)
   const lastAuthErrorCode = ref<string | null>(null)
+  const initializationError = ref('')
   let initializePromise: Promise<void> | null = null
 
   const isLoggedIn = computed(() => user.value !== null)
@@ -84,19 +85,31 @@ export const useAuthStore = defineStore('auth', () => {
     user.value = null
   }
 
-  function initialize() {
-    if (initialized.value) return Promise.resolve()
+  function initialize(force = false) {
+    // 강제 재검증 중에도 모든 호출자가 진행 중인 한 요청을 공유한다.
     if (initializePromise) return initializePromise
+    if (initialized.value && !force) return Promise.resolve()
 
     initializePromise = requestUser(ME_URL)
       .then((currentUser) => {
         user.value = currentUser
         lastAuthErrorCode.value = null
+        initializationError.value = ''
       })
       .catch((error: unknown) => {
-        clearSession()
-        if (!(error instanceof AuthApiError) || error.status !== 401) throw error
-        lastAuthErrorCode.value = error.code ?? null
+        if (error instanceof AuthApiError && error.status === 401) {
+          clearSession()
+          lastAuthErrorCode.value = error.code ?? null
+          initializationError.value = ''
+          return
+        }
+
+        // 통신 실패는 비로그인으로 확정하지 않고 사용자가 다시 확인할 수 있게 보존한다.
+        initializationError.value =
+          error instanceof AuthApiError
+            ? error.message
+            : '로그인 상태를 확인하지 못했습니다. 연결을 확인한 뒤 다시 시도해주세요.'
+        throw error
       })
       .finally(() => {
         initialized.value = true
@@ -115,6 +128,7 @@ export const useAuthStore = defineStore('auth', () => {
     user.value = currentUser
     initialized.value = true
     lastAuthErrorCode.value = null
+    initializationError.value = ''
     return currentUser
   }
 
@@ -136,12 +150,14 @@ export const useAuthStore = defineStore('auth', () => {
       throw new AuthApiError(envelope?.message || '로그아웃하지 못했습니다.', response.status, envelope?.code)
     }
     clearSession()
+    initializationError.value = ''
   }
 
   return {
     user,
     initialized,
     lastAuthErrorCode,
+    initializationError,
     isLoggedIn,
     isStaff,
     homePath,

@@ -14,6 +14,9 @@ const logoutError = ref('')
 const loggingOut = ref(false)
 const profileOpen = computed(() => openMode.value !== null)
 const profileInitial = computed(() => user.value?.nickname?.trim().charAt(0) || '나')
+const brandTarget = computed(() =>
+  route.meta.guestOnly || !isLoggedIn.value ? '/login' : homePath.value,
+)
 const profileMenu = ref<HTMLElement | null>(null)
 const profileButton = ref<HTMLButtonElement | null>(null)
 
@@ -74,7 +77,7 @@ onUnmounted(() => document.removeEventListener('pointerdown', closeOnOutsideClic
 <template>
   <header class="site-header">
     <div class="header-inner">
-      <RouterLink class="brand" :to="isLoggedIn ? homePath : '/login'" aria-label="AI약이 홈"
+      <RouterLink class="brand" :to="brandTarget" aria-label="AI약이"
         ><BrandLogo size="small"
       /></RouterLink>
       <nav v-if="isLoggedIn && !isStaff" class="desktop-nav" aria-label="주요 메뉴">
