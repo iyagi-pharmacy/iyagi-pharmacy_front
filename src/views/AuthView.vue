@@ -1,20 +1,62 @@
 <script setup lang="ts">
-import { ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import googleLogo from '../assets/social/google.svg'
 import kakaoLogo from '../assets/social/kakao.svg'
 import naverLogo from '../assets/social/naver.svg'
 import BrandLogo from '../components/BrandLogo.vue'
+import { AuthApiError, useAuthStore } from '../stores/auth'
+
 const router = useRouter()
+const route = useRoute()
+const auth = useAuthStore()
 const rememberedId = localStorage.getItem('iyagi.rememberedLoginId') ?? ''
 const loginId = ref(rememberedId)
 const password = ref('')
 const rememberLoginId = ref(Boolean(rememberedId))
 const autoLogin = ref(false)
-const submitLogin = () => {
-  if (rememberLoginId.value) localStorage.setItem('iyagi.rememberedLoginId', loginId.value)
-  else localStorage.removeItem('iyagi.rememberedLoginId')
-  router.push('/')
+const submitting = ref(false)
+const error = ref('')
+const sessionMessage = computed(() =>
+  route.query.reason === 'session-expired' ? '로그인이 만료되었습니다. 다시 로그인해주세요.' : '',
+)
+
+const getSafeRedirect = () => {
+  const redirect = route.query.redirect
+  return typeof redirect === 'string' && redirect.startsWith('/') && !redirect.startsWith('//')
+    ? redirect
+    : null
+}
+
+const submitLogin = async () => {
+  if (submitting.value) return
+  error.value = ''
+  const normalizedLoginId = loginId.value.trim()
+  if (!normalizedLoginId || !password.value) {
+    error.value = '아이디와 비밀번호를 모두 입력해주세요.'
+    return
+  }
+
+  submitting.value = true
+  try {
+    const user = await auth.login({
+      loginId: normalizedLoginId,
+      password: password.value,
+      autoLogin: autoLogin.value,
+    })
+    if (rememberLoginId.value) localStorage.setItem('iyagi.rememberedLoginId', normalizedLoginId)
+    else localStorage.removeItem('iyagi.rememberedLoginId')
+
+    const roleHome = user.role === 'PHARMACY_STAFF' ? '/staff' : '/'
+    await router.replace(getSafeRedirect() || roleHome)
+  } catch (caught) {
+    error.value =
+      caught instanceof AuthApiError
+        ? caught.message
+        : '로그인 서버에 연결할 수 없습니다. 잠시 후 다시 시도해주세요.'
+  } finally {
+    submitting.value = false
+  }
 }
 </script>
 
@@ -33,6 +75,7 @@ const submitLogin = () => {
     <section class="auth-card card">
       <p class="eyebrow">로그인</p>
       <h2>다시 만나서 반가워요</h2>
+      <p v-if="sessionMessage" class="auth-message" role="status">{{ sessionMessage }}</p>
       <form class="stack" @submit.prevent="submitLogin">
         <div class="field">
           <label for="login-id">아이디</label
@@ -41,6 +84,7 @@ const submitLogin = () => {
             v-model="loginId"
             class="input"
             autocomplete="username"
+            required
             placeholder="아이디를 입력하세요"
           />
         </div>
@@ -52,6 +96,7 @@ const submitLogin = () => {
             class="input"
             type="password"
             autocomplete="current-password"
+            required
             placeholder="비밀번호를 입력하세요"
           />
         </div>
@@ -63,7 +108,10 @@ const submitLogin = () => {
             ><input v-model="autoLogin" type="checkbox" /> 자동 로그인</label
           >
         </div>
-        <button class="btn btn--wide" type="submit">로그인</button>
+        <p v-if="error" class="auth-error" role="alert">{{ error }}</p>
+        <button class="btn btn--wide" type="submit" :disabled="submitting">
+          {{ submitting ? '로그인 중...' : '로그인' }}
+        </button>
       </form>
       <div class="social" aria-label="소셜 로그인">
         <button
@@ -132,6 +180,26 @@ const submitLogin = () => {
 }
 .auth-card h2 {
   margin-bottom: 26px;
+}
+.auth-message,
+.auth-error {
+  margin: 0 0 16px;
+  padding: 12px 14px;
+  border-radius: 8px;
+  font-size: 13px;
+}
+.auth-message {
+  background: var(--tinted);
+  color: var(--text);
+}
+.auth-error {
+  margin-bottom: 0;
+  background: #fff0ed;
+  color: #a33226;
+}
+.btn:disabled {
+  cursor: wait;
+  opacity: 0.65;
 }
 .remember,
 .consent {
