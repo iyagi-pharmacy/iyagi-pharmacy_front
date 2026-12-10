@@ -1,38 +1,24 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from 'vue'
+import { loadKakaoMaps } from '../lib/kakaoMaps'
 
 withDefaults(defineProps<{ compact?: boolean }>(), {
   compact: false,
 })
 
-interface MapInstance {
-  relayout(): void
-}
-
-interface MapsSdk {
-  load(callback: () => void): void
-  LatLng: new (latitude: number, longitude: number) => object
-  Map: new (container: HTMLElement, options: { center: object; level: number }) => MapInstance
-}
-
 const container = ref<HTMLDivElement | null>(null)
 const error = ref('')
+const loading = ref(true)
 let observer: ResizeObserver | undefined
 let disposed = false
 
-onMounted(() => {
-  const maps = (window as Window & { kakao?: { maps?: MapsSdk } }).kakao?.maps
-
-  if (!maps) {
-    error.value = '지도를 불러오지 못했어요. 지도 키와 도메인 설정을 확인해 주세요.'
-    return
-  }
-
-  maps.load(() => {
+onMounted(async () => {
+  try {
+    const maps = await loadKakaoMaps()
     if (disposed || !container.value) return
 
     const map = new maps.Map(container.value, {
-      // 약국 좌표 연결 전에는 대림역 주변을 표시합니다.
+      // 약국 좌표 연결 전에는 서울역 주변을 표시합니다.
       center: new maps.LatLng(37.5558, 126.972),
       level: 4,
     })
@@ -41,7 +27,11 @@ onMounted(() => {
       map.relayout()
     })
     observer.observe(container.value)
-  })
+  } catch {
+    if (!disposed) error.value = '지도를 불러오지 못했어요. 지도 키와 도메인 설정을 확인해 주세요.'
+  } finally {
+    if (!disposed) loading.value = false
+  }
 })
 
 onUnmounted(() => {
@@ -51,9 +41,10 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <section class="map" :class="{ 'map--compact': compact }" aria-label="대림역 주변 카카오 지도">
+  <section class="map" :class="{ 'map--compact': compact }" aria-label="카카오 지도" :aria-busy="loading">
     <div ref="container" class="map-canvas"></div>
     <p v-if="error" class="map-error" role="status">{{ error }}</p>
+    <p v-else-if="loading" class="map-error" role="status">지도를 불러오는 중이에요.</p>
   </section>
 </template>
 
