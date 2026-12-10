@@ -19,7 +19,7 @@ const route = useRoute()
 const router = useRouter()
 const step = ref(0)
 const provider = computed(() => (typeof route.query.provider === 'string' ? route.query.provider : ''))
-const form = reactive({ loginId: '', password: '', email: '', emailVerificationToken: '', fullName: '', nickname: '', age: 20, gender: '' as Gender | '', phone: '', regionCode: '', terms: false, privacy: false, profile: null as File | null })
+const form = reactive({ loginId: '', password: '', passwordConfirm: '', email: '', emailVerificationToken: '', fullName: '', nickname: '', age: 20, gender: '' as Gender | '', phone: '', regionCode: '', terms: false, privacy: false, profile: null as File | null })
 const steps = ['계정 정보', '프로필', '연락처', '약관 확인']
 const error = ref('')
 const isSubmitting = ref(false)
@@ -56,6 +56,11 @@ const districtError = ref('')
 let districtRequestGeneration = 0
 
 const passwordValid = computed(() => /^(?=.*[a-z])(?=.*[A-Z])(?=.*[^A-Za-z0-9\s]).{8,}$/.test(form.password))
+const passwordConfirmed = computed(() => Boolean(form.passwordConfirm) && form.password === form.passwordConfirm)
+const passwordConfirmMessage = computed(() => {
+  if (!form.passwordConfirm) return '비밀번호를 한 번 더 입력해 주세요.'
+  return passwordConfirmed.value ? '비밀번호가 일치합니다.' : '비밀번호가 일치하지 않습니다.'
+})
 const emailValid = computed(() => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim()))
 const nameValid = computed(() => {
   const name = form.fullName.trim()
@@ -70,7 +75,7 @@ const nicknameConfirmed = computed(() => nicknameAvailable.value && nicknameChec
 const loginIdConfirmed = computed(() => loginIdAvailable.value && checkedLoginId.value === form.loginId.trim())
 const emailConfirmed = computed(() => Boolean(form.emailVerificationToken) && emailVerifiedFor.value === form.email.trim())
 const currentStepValid = computed(() => {
-  if (step.value === 0) return Boolean((provider.value || loginIdConfirmed.value) && (provider.value || passwordValid.value) && emailValid.value && emailConfirmed.value)
+  if (step.value === 0) return Boolean((provider.value || loginIdConfirmed.value) && (provider.value || (passwordValid.value && passwordConfirmed.value)) && emailValid.value && emailConfirmed.value)
   if (step.value === 1) return nameValid.value && nicknameValid.value && Boolean(form.gender) && ageValid.value && nicknameConfirmed.value
   if (step.value === 2) return phoneValid.value && Boolean(form.regionCode)
   if (step.value === 3) return form.terms && form.privacy
@@ -199,7 +204,12 @@ const startEmailTimers = (expiresInSeconds = 600, resendAfterSeconds = 60) => {
 }
 
 const validateStep = () => {
-  if (step.value === 0 && !currentStepValid.value) return '계정 정보의 입력 조건을 모두 확인해 주세요.'
+  if (step.value === 0) {
+    if (!provider.value && !passwordValid.value) return '비밀번호 입력 조건을 확인해 주세요.'
+    if (!provider.value && !form.passwordConfirm) return '비밀번호 확인을 입력해 주세요.'
+    if (!provider.value && !passwordConfirmed.value) return '비밀번호가 일치하지 않습니다.'
+    if (!currentStepValid.value) return '계정 정보의 입력 조건을 모두 확인해 주세요.'
+  }
   if (step.value === 1) {
     if (!nameValid.value) return '이름은 숫자 없이 두 글자 이상 입력해 주세요.'
     if (!nicknameConfirmed.value) return '사용할 닉네임의 중복 확인을 완료해 주세요.'
@@ -380,6 +390,7 @@ onMounted(loadProvinces)
           <template v-if="step === 0">
             <div v-if="!provider" class="field"><label for="signup-login-id">아이디</label><div class="input-action"><input id="signup-login-id" v-model="form.loginId" class="input" autocomplete="username" @input="onLoginIdInput" /><button class="btn btn--secondary" type="button" :disabled="!form.loginId.trim() || isCheckingLoginId" @click="checkLoginId">{{ isCheckingLoginId ? '확인 중' : '중복 확인' }}</button></div><small aria-live="polite" :class="['field-message', { valid: loginIdConfirmed, empty: !loginIdMessage }]">{{ loginIdMessage || '아이디 중복 확인 안내' }}</small></div>
             <div v-if="!provider" class="field"><label for="signup-password">비밀번호</label><input id="signup-password" v-model="form.password" class="input" type="password" autocomplete="new-password" /><small :class="['field-message', { valid: passwordValid }]">영문 대문자·소문자·특수문자를 포함해 8자 이상 입력해 주세요.</small></div>
+            <div v-if="!provider" class="field"><label for="signup-password-confirm">비밀번호 확인</label><input id="signup-password-confirm" v-model="form.passwordConfirm" class="input" type="password" autocomplete="new-password" /><small aria-live="polite" :class="['field-message', { valid: passwordConfirmed }]">{{ passwordConfirmMessage }}</small></div>
             <div class="field"><label for="signup-email">이메일</label><div class="input-action"><input id="signup-email" v-model="form.email" class="input" type="email" placeholder="haneul@example.com" @input="onEmailInput" /><button class="btn btn--secondary" type="button" :disabled="!emailValid || isSendingEmailCode || emailConfirmed || resendRemainingSeconds > 0" @click="sendEmailVerification">{{ isSendingEmailCode ? '발송 중' : emailCodeSentTo && emailCodeSentTo === form.email.trim() ? (resendRemainingSeconds > 0 ? `재발송 (${resendRemainingSeconds}초)` : '재발송') : '코드 발송' }}</button></div><small :class="['field-message', { valid: emailConfirmed || (emailValid && !emailVerificationMessage), empty: !form.email && !emailVerificationMessage }]">{{ emailVerificationMessage || (form.email ? (emailValid ? '이메일 인증을 진행해 주세요.' : '이메일 형식을 확인해 주세요.') : '이메일 검증 안내') }}</small><RouterLink v-if="emailAlreadyRegistered" class="login-guide" to="/login">이미 가입했다면 로그인하기</RouterLink></div>
             <div v-if="emailCodeSentTo && emailCodeSentTo === form.email.trim() && !emailConfirmed" class="field"><label for="signup-email-code">이메일 인증 코드</label><div class="input-action"><div class="code-input"><input id="signup-email-code" v-model="emailVerificationCode" class="input" type="text" inputmode="numeric" autocomplete="one-time-code" placeholder="인증 코드 입력" /><span :class="{ expired: codeRemainingSeconds === 0 }">남은 시간 {{ formatTimer(codeRemainingSeconds) }}</span></div><button class="btn btn--secondary" type="button" :disabled="!emailVerificationCode || isConfirmingEmailCode || codeRemainingSeconds === 0" @click="confirmEmailVerification">{{ isConfirmingEmailCode ? '확인 중' : '코드 확인' }}</button></div><small :class="['field-message', { empty: codeRemainingSeconds > 0 }]">{{ codeRemainingSeconds === 0 ? '인증 코드가 만료됐어요. 새 코드를 받아 주세요.' : '이메일 인증 코드 안내' }}</small></div>
           </template>
