@@ -76,12 +76,19 @@ export const useAuthStore = defineStore('auth', () => {
   const lastAuthErrorCode = ref<string | null>(null)
   const initializationError = ref('')
   let initializePromise: Promise<void> | null = null
+  let authGeneration = 0
 
   const isLoggedIn = computed(() => user.value !== null)
   const isStaff = computed(() => user.value?.role === 'PHARMACY_STAFF')
   const homePath = computed(() => (isStaff.value ? '/staff' : '/'))
 
+  function invalidateSessionQueries() {
+    authGeneration += 1
+    initializePromise = null
+  }
+
   function clearSession() {
+    invalidateSessionQueries()
     user.value = null
   }
 
@@ -90,15 +97,18 @@ export const useAuthStore = defineStore('auth', () => {
     if (initializePromise) return initializePromise
     if (initialized.value && !force) return Promise.resolve()
 
-    initializePromise = requestUser(ME_URL)
+    const requestGeneration = authGeneration
+    const request = requestUser(ME_URL)
       .then((currentUser) => {
+        if (requestGeneration !== authGeneration) return
         user.value = currentUser
         lastAuthErrorCode.value = null
         initializationError.value = ''
       })
       .catch((error: unknown) => {
+        if (requestGeneration !== authGeneration) return
         if (error instanceof AuthApiError && error.status === 401) {
-          clearSession()
+          user.value = null
           lastAuthErrorCode.value = error.code ?? null
           initializationError.value = ''
           return
@@ -112,11 +122,13 @@ export const useAuthStore = defineStore('auth', () => {
         throw error
       })
       .finally(() => {
+        if (requestGeneration !== authGeneration || initializePromise !== request) return
         initialized.value = true
         initializePromise = null
       })
 
-    return initializePromise
+    initializePromise = request
+    return request
   }
 
   async function login(credentials: { loginId: string; password: string; autoLogin: boolean }) {
@@ -125,6 +137,7 @@ export const useAuthStore = defineStore('auth', () => {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(credentials),
     })
+    invalidateSessionQueries()
     user.value = currentUser
     initialized.value = true
     lastAuthErrorCode.value = null
