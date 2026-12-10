@@ -6,6 +6,10 @@
     },
     {
       "path": "./tsconfig.app.json"
+    },
+    {
+      // vue-tsc --build 실행 시 테스트 코드의 타입 검사 포함
+      "path": "./tsconfig.vitest.json"
     }
   ]
 }
