@@ -5,7 +5,7 @@ import BrandLogo from '../components/BrandLogo.vue'
 import FilePicker from '../components/FilePicker.vue'
 
 type Gender = 'MALE' | 'FEMALE' | 'OTHER'
-type ErrorResponse = { code?: string; message?: string; success?: boolean; data?: { emailVerificationToken?: string; expiresInSeconds?: number; resendCooldownSeconds?: number } }
+type ErrorResponse = { code?: string; message?: string; success?: boolean; data?: { emailVerificationToken?: string; expiresInSeconds?: number; resendAfterSeconds?: number } }
 type RegionOption = { code: string; name: string }
 
 const SIGNUP_URL = '/api/auth/signup'
@@ -60,7 +60,8 @@ const nameValid = computed(() => {
 })
 const ageValid = computed(() => Number.isInteger(Number(form.age)) && Number(form.age) >= 1 && Number(form.age) <= 120)
 const phoneDigits = computed(() => form.phone.replace(/\D/g, ''))
-const phoneValid = computed(() => /^01\d{9}$/.test(phoneDigits.value))
+// 010은 11자리, 구형 이동통신 식별번호는 10~11자리이며 하이픈은 자리 구분에 맞을 때만 허용한다.
+const phoneValid = computed(() => /^(?:010(?:\d{8}|-\d{4}-\d{4})|01[16789](?:\d{7,8}|-\d{3,4}-\d{4}))$/.test(form.phone.trim()))
 const nicknameValid = computed(() => Boolean(form.nickname.trim()) && !/\s/.test(form.nickname.trim()))
 const nicknameConfirmed = computed(() => nicknameAvailable.value && nicknameChecked.value === form.nickname.trim())
 const loginIdConfirmed = computed(() => loginIdAvailable.value && checkedLoginId.value === form.loginId.trim())
@@ -170,11 +171,11 @@ const stopEmailTimer = () => {
 }
 
 // 서버가 내려준 만료·재발송 대기 시간은 발송 성공 시에만 새 기준 시각으로 반영한다.
-const startEmailTimers = (expiresInSeconds = 600, resendCooldownSeconds = 60) => {
+const startEmailTimers = (expiresInSeconds = 600, resendAfterSeconds = 60) => {
   if (emailTimer !== undefined) window.clearInterval(emailTimer)
   const now = Date.now()
   codeExpiresAt.value = now + expiresInSeconds * 1000
-  resendAvailableAt.value = now + resendCooldownSeconds * 1000
+  resendAvailableAt.value = now + resendAfterSeconds * 1000
   updateEmailTimers()
   emailTimer = window.setInterval(updateEmailTimers, 1000)
 }
@@ -186,7 +187,7 @@ const validateStep = () => {
     if (!nicknameConfirmed.value) return '사용할 닉네임의 중복 확인을 완료해 주세요.'
     if (!form.gender || !ageValid.value) return '나이와 성별을 확인해 주세요.'
   }
-  if (step.value === 2 && !currentStepValid.value) return '01X로 시작하는 휴대전화 번호와 주소를 확인해 주세요.'
+  if (step.value === 2 && !currentStepValid.value) return '휴대전화 번호 형식과 주소를 확인해 주세요.'
   if (step.value === 3 && (!form.terms || !form.privacy)) return '필수 약관을 각각 확인해 주세요.'
   return ''
 }
@@ -249,7 +250,7 @@ const sendEmailVerification = async () => {
       emailCodeSentTo.value = email
       emailVerificationCode.value = ''
       emailVerificationMessage.value = result.body.message || '인증 코드를 이메일로 보냈어요.'
-      startEmailTimers(result.body.data?.expiresInSeconds, result.body.data?.resendCooldownSeconds)
+      startEmailTimers(result.body.data?.expiresInSeconds, result.body.data?.resendAfterSeconds)
     } else {
       emailAlreadyRegistered.value = result.response.status === 409 && result.body.code === 'AUTH_002'
       emailVerificationMessage.value = result.body.message || '인증 코드 발송에 실패했어요.'
@@ -354,7 +355,7 @@ onMounted(loadProvinces)
             <fieldset class="choice-group"><legend>성별</legend><label v-for="item in [{ v: 'MALE', l: '남성' }, { v: 'FEMALE', l: '여성' }, { v: 'OTHER', l: '비밀' }]" :key="item.v" :class="{ selected: form.gender === item.v }"><input v-model="form.gender" type="radio" :value="item.v" />{{ item.l }}</label></fieldset>
           </template>
           <template v-else-if="step === 2">
-            <div class="field"><label for="signup-phone">전화번호</label><input id="signup-phone" v-model="form.phone" class="input" inputmode="tel" maxlength="13" placeholder="010-1234-5678" /><small :class="['field-message', { valid: phoneValid, empty: !form.phone }]">{{ form.phone ? (phoneValid ? '올바른 휴대전화 번호입니다.' : '01X로 시작하는 11자리 번호를 입력해 주세요.') : '전화번호 검증 안내' }}</small></div>
+            <div class="field"><label for="signup-phone">전화번호</label><input id="signup-phone" v-model="form.phone" class="input" inputmode="tel" maxlength="13" placeholder="010-1234-5678" /><small :class="['field-message', { valid: phoneValid, empty: !form.phone }]">{{ form.phone ? (phoneValid ? '올바른 휴대전화 번호입니다.' : '010은 11자리, 011·016·017·018·019는 10~11자리로 입력해 주세요.') : '전화번호 검증 안내' }}</small></div>
             <div class="grid-2 region-grid">
               <div class="field"><label for="signup-province">주소의 시·도</label><select id="signup-province" v-model="selectedProvinceCode" class="input" :disabled="isLoadingProvinces || provinces.length === 0" autocomplete="address-level1" @change="onProvinceChange"><option value="" disabled>{{ isLoadingProvinces ? '시·도 불러오는 중...' : '시·도를 선택하세요' }}</option><option v-for="province in provinces" :key="province.code" :value="province.code">{{ province.name }}</option></select><div v-if="provinceError" class="region-error"><small>{{ provinceError }}</small><button type="button" @click="loadProvinces">다시 불러오기</button></div></div>
               <div class="field"><label for="signup-region">주소의 시·군·구</label><select id="signup-region" v-model="form.regionCode" class="input" :disabled="!selectedProvinceCode || isLoadingDistricts || districts.length === 0" autocomplete="address-level2"><option value="" disabled>{{ isLoadingDistricts ? '시·군·구 불러오는 중...' : '시·군·구를 선택하세요' }}</option><option v-for="district in districts" :key="district.code" :value="district.code">{{ district.name }}</option></select><div v-if="districtError" class="region-error"><small>{{ districtError }}</small><button type="button" @click="onProvinceChange">다시 불러오기</button></div></div>
