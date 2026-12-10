@@ -1,31 +1,56 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import BrandLogo from '../components/BrandLogo.vue'
 import FilePicker from '../components/FilePicker.vue'
 
 type Gender = 'MALE' | 'FEMALE' | 'OTHER'
-type ErrorResponse = { code?: string; message?: string; success?: boolean }
+type ErrorResponse = { code?: string; message?: string; success?: boolean; data?: { emailVerificationToken?: string; expiresInSeconds?: number; resendCooldownSeconds?: number } }
+type RegionOption = { code: string; name: string }
 
 const SIGNUP_URL = '/api/auth/signup'
+const LOGIN_ID_AVAILABILITY_URL = '/api/auth/login-id-availability'
+const EMAIL_VERIFICATIONS_URL = '/api/auth/email-verifications'
+const EMAIL_VERIFICATION_CONFIRM_URL = '/api/auth/email-verifications/confirm'
 const NICKNAME_AVAILABILITY_URL = '/api/auth/nickname-availability'
 const MAX_PROFILE_IMAGE_SIZE = 5 * 1024 * 1024
 const CONSENT_DOCUMENT_VERSION = '1.0'
-// 현재 목업 지역과 행정안전부 시군구 코드를 함께 관리해 표시값과 전송값을 분리한다.
-const regions = [{ name: '서울 영등포구', code: '11560' }]
 const route = useRoute()
 const router = useRouter()
 const step = ref(0)
 const provider = computed(() => (typeof route.query.provider === 'string' ? route.query.provider : ''))
-const form = reactive({ loginId: '', password: '', email: '', fullName: '', nickname: '', age: 20, gender: '' as Gender | '', phone: '', regionCode: '', terms: false, privacy: false, profile: null as File | null })
+const form = reactive({ loginId: '', password: '', email: '', emailVerificationToken: '', fullName: '', nickname: '', age: 20, gender: '' as Gender | '', phone: '', regionCode: '', terms: false, privacy: false, profile: null as File | null })
 const steps = ['계정 정보', '프로필', '연락처', '약관 확인']
 const error = ref('')
 const isSubmitting = ref(false)
+const isCheckingLoginId = ref(false)
+const checkedLoginId = ref('')
+const loginIdAvailable = ref(false)
+const loginIdMessage = ref('')
+const isSendingEmailCode = ref(false)
+const isConfirmingEmailCode = ref(false)
+const emailCodeSentTo = ref('')
+const emailVerifiedFor = ref('')
+const emailVerificationCode = ref('')
+const emailVerificationMessage = ref('')
+const emailAlreadyRegistered = ref(false)
+const codeExpiresAt = ref(0)
+const resendAvailableAt = ref(0)
+const codeRemainingSeconds = ref(0)
+const resendRemainingSeconds = ref(0)
+let emailTimer: number | undefined
 const isCheckingNickname = ref(false)
 const nicknameChecked = ref('')
 const nicknameMessage = ref('')
 const nicknameAvailable = ref(false)
 const profilePreviewUrl = ref('')
+const provinces = ref<RegionOption[]>([])
+const districts = ref<RegionOption[]>([])
+const selectedProvinceCode = ref('')
+const isLoadingProvinces = ref(false)
+const isLoadingDistricts = ref(false)
+const provinceError = ref('')
+const districtError = ref('')
 
 const passwordValid = computed(() => /^(?=.*[a-z])(?=.*[A-Z])(?=.*[^A-Za-z0-9\s]).{8,}$/.test(form.password))
 const emailValid = computed(() => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim()))
@@ -35,15 +60,124 @@ const nameValid = computed(() => {
 })
 const ageValid = computed(() => Number.isInteger(Number(form.age)) && Number(form.age) >= 1 && Number(form.age) <= 120)
 const phoneDigits = computed(() => form.phone.replace(/\D/g, ''))
-const phoneValid = computed(() => /^010\d{8}$/.test(phoneDigits.value))
+const phoneValid = computed(() => /^01\d{9}$/.test(phoneDigits.value))
+const nicknameValid = computed(() => Boolean(form.nickname.trim()) && !/\s/.test(form.nickname.trim()))
 const nicknameConfirmed = computed(() => nicknameAvailable.value && nicknameChecked.value === form.nickname.trim())
+const loginIdConfirmed = computed(() => loginIdAvailable.value && checkedLoginId.value === form.loginId.trim())
+const emailConfirmed = computed(() => Boolean(form.emailVerificationToken) && emailVerifiedFor.value === form.email.trim())
 const currentStepValid = computed(() => {
-  if (step.value === 0) return Boolean((provider.value || form.loginId.trim()) && (provider.value || passwordValid.value) && emailValid.value)
-  if (step.value === 1) return nameValid.value && Boolean(form.nickname.trim() && form.gender) && ageValid.value && nicknameConfirmed.value
+  if (step.value === 0) return Boolean((provider.value || loginIdConfirmed.value) && (provider.value || passwordValid.value) && emailValid.value && emailConfirmed.value)
+  if (step.value === 1) return nameValid.value && nicknameValid.value && Boolean(form.gender) && ageValid.value && nicknameConfirmed.value
   if (step.value === 2) return phoneValid.value && Boolean(form.regionCode)
   if (step.value === 3) return form.terms && form.privacy
   return false
 })
+
+const readRegionResponse = async (response: Response, key: 'provinces' | 'districts') => {
+  const body = (await response.json()) as { success?: boolean; data?: RegionOption[] | { provinces?: RegionOption[]; districts?: RegionOption[] }; message?: string }
+  const data = Array.isArray(body.data) ? body.data : body.data?.[key]
+  if (!response.ok || body.success !== true || !Array.isArray(data)) throw new Error(body.message || '지역 목록을 불러오지 못했어요.')
+  return data.filter((item) => typeof item.code === 'string' && typeof item.name === 'string')
+}
+
+// 시·도 목록은 화면 진입 시 조회하고 실패하면 사용자가 같은 단계에서 다시 요청할 수 있게 한다.
+const loadProvinces = async () => {
+  isLoadingProvinces.value = true
+  provinceError.value = ''
+  try {
+    const response = await fetch('/api/regions/provinces')
+    provinces.value = await readRegionResponse(response, 'provinces')
+  } catch (requestError) {
+    provinces.value = []
+    provinceError.value = requestError instanceof Error ? requestError.message : '시·도 목록을 불러오지 못했어요.'
+  } finally { isLoadingProvinces.value = false }
+}
+
+// 시·도가 바뀌면 이전 시·군·구 코드를 폐기하고 선택한 상위 코드의 목록만 조회한다.
+const onProvinceChange = async () => {
+  form.regionCode = ''
+  districts.value = []
+  districtError.value = ''
+  if (!selectedProvinceCode.value) return
+  isLoadingDistricts.value = true
+  try {
+    const response = await fetch(`/api/regions/districts?provinceCode=${encodeURIComponent(selectedProvinceCode.value)}`)
+    districts.value = await readRegionResponse(response, 'districts')
+    if (districts.value.length === 0) districtError.value = '선택한 시·도에 등록된 시·군·구가 없어요.'
+  } catch (requestError) {
+    districtError.value = requestError instanceof Error ? requestError.message : '시·군·구 목록을 불러오지 못했어요.'
+  } finally { isLoadingDistricts.value = false }
+}
+
+// 아이디가 변경되면 이전 중복 확인 결과를 무효화한다.
+const onLoginIdInput = () => {
+  if (form.loginId.trim() !== checkedLoginId.value) {
+    loginIdAvailable.value = false
+    loginIdMessage.value = ''
+  }
+}
+
+const checkLoginId = async () => {
+  const loginId = form.loginId.trim()
+  if (!loginId) return
+  isCheckingLoginId.value = true
+  loginIdAvailable.value = false
+  loginIdMessage.value = ''
+  try {
+    const response = await fetch(`${LOGIN_ID_AVAILABILITY_URL}?loginId=${encodeURIComponent(loginId)}`)
+    const body = (await response.json()) as { success?: boolean; data?: { available?: boolean }; message?: string }
+    if (response.ok && body.success === true) {
+      checkedLoginId.value = loginId
+      loginIdAvailable.value = body.data?.available === true
+      loginIdMessage.value = body.message || (loginIdAvailable.value ? '사용 가능한 아이디입니다.' : '이미 사용 중인 아이디입니다.')
+    } else loginIdMessage.value = body.message || '아이디 중복 확인에 실패했어요.'
+  } catch { loginIdMessage.value = '아이디 중복 확인 서버에 연결할 수 없어요.' }
+  finally { isCheckingLoginId.value = false }
+}
+
+// 이메일이 변경되면 이전 코드와 소유 확인 토큰을 함께 폐기한다.
+const onEmailInput = () => {
+  form.emailVerificationToken = ''
+  emailVerifiedFor.value = ''
+  if (form.email.trim() !== emailCodeSentTo.value) {
+    emailCodeSentTo.value = ''
+    emailVerificationCode.value = ''
+  }
+  emailVerificationMessage.value = ''
+  emailAlreadyRegistered.value = false
+  stopEmailTimer()
+}
+
+const formatTimer = (seconds: number) => `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`
+
+const updateEmailTimers = () => {
+  const now = Date.now()
+  codeRemainingSeconds.value = Math.max(0, Math.ceil((codeExpiresAt.value - now) / 1000))
+  resendRemainingSeconds.value = Math.max(0, Math.ceil((resendAvailableAt.value - now) / 1000))
+  if (codeRemainingSeconds.value === 0 && resendRemainingSeconds.value === 0 && emailTimer !== undefined) {
+    window.clearInterval(emailTimer)
+    emailTimer = undefined
+  }
+}
+
+const stopEmailTimer = () => {
+  if (emailTimer !== undefined) window.clearInterval(emailTimer)
+  emailTimer = undefined
+  codeExpiresAt.value = 0
+  resendAvailableAt.value = 0
+  codeRemainingSeconds.value = 0
+  resendRemainingSeconds.value = 0
+}
+
+// 서버가 내려준 만료·재발송 대기 시간은 발송 성공 시에만 새 기준 시각으로 반영한다.
+const startEmailTimers = (expiresInSeconds = 600, resendCooldownSeconds = 60) => {
+  if (emailTimer !== undefined) window.clearInterval(emailTimer)
+  const now = Date.now()
+  codeExpiresAt.value = now + expiresInSeconds * 1000
+  resendAvailableAt.value = now + resendCooldownSeconds * 1000
+  updateEmailTimers()
+  emailTimer = window.setInterval(updateEmailTimers, 1000)
+}
 
 const validateStep = () => {
   if (step.value === 0 && !currentStepValid.value) return '계정 정보의 입력 조건을 모두 확인해 주세요.'
@@ -52,7 +186,7 @@ const validateStep = () => {
     if (!nicknameConfirmed.value) return '사용할 닉네임의 중복 확인을 완료해 주세요.'
     if (!form.gender || !ageValid.value) return '나이와 성별을 확인해 주세요.'
   }
-  if (step.value === 2 && !currentStepValid.value) return '010으로 시작하는 휴대전화 번호와 주소를 확인해 주세요.'
+  if (step.value === 2 && !currentStepValid.value) return '01X로 시작하는 휴대전화 번호와 주소를 확인해 주세요.'
   if (step.value === 3 && (!form.terms || !form.privacy)) return '필수 약관을 각각 확인해 주세요.'
   return ''
 }
@@ -61,14 +195,14 @@ const validateStep = () => {
 const onNicknameInput = () => {
   if (form.nickname.trim() !== nicknameChecked.value) {
     nicknameAvailable.value = false
-    nicknameMessage.value = ''
+    nicknameMessage.value = /\s/.test(form.nickname.trim()) ? '닉네임의 글자 사이에는 공백을 사용할 수 없어요.' : ''
   }
 }
 
 // 중복 여부는 조회 결과이므로 200 응답의 data.available 값으로 판단한다.
 const checkNickname = async () => {
   const nickname = form.nickname.trim()
-  if (!nickname) return
+  if (!nicknameValid.value) return
   isCheckingNickname.value = true
   nicknameAvailable.value = false
   nicknameMessage.value = ''
@@ -97,6 +231,51 @@ const onProfileChange = (file: File | null) => {
 const readResponse = async (response: Response): Promise<ErrorResponse> => {
   try { return (await response.json()) as ErrorResponse } catch { return {} }
 }
+
+const postJson = async (url: string, body: object) => {
+  const response = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+  return { response, body: await readResponse(response) }
+}
+
+const sendEmailVerification = async () => {
+  const email = form.email.trim()
+  if (!emailValid.value) return
+  isSendingEmailCode.value = true
+  emailVerificationMessage.value = ''
+  emailAlreadyRegistered.value = false
+  try {
+    const result = await postJson(EMAIL_VERIFICATIONS_URL, { email })
+    if (result.response.ok && result.body.success === true) {
+      emailCodeSentTo.value = email
+      emailVerificationCode.value = ''
+      emailVerificationMessage.value = result.body.message || '인증 코드를 이메일로 보냈어요.'
+      startEmailTimers(result.body.data?.expiresInSeconds, result.body.data?.resendCooldownSeconds)
+    } else {
+      emailAlreadyRegistered.value = result.response.status === 409 && result.body.code === 'AUTH_002'
+      emailVerificationMessage.value = result.body.message || '인증 코드 발송에 실패했어요.'
+    }
+  } catch { emailVerificationMessage.value = '이메일 인증 서버에 연결할 수 없어요.' }
+  finally { isSendingEmailCode.value = false }
+}
+
+const confirmEmailVerification = async () => {
+  const email = form.email.trim()
+  const code = emailVerificationCode.value.trim()
+  if (!code || emailCodeSentTo.value !== email) return
+  isConfirmingEmailCode.value = true
+  emailVerificationMessage.value = ''
+  try {
+    const result = await postJson(EMAIL_VERIFICATION_CONFIRM_URL, { email, code })
+    const token = result.body.data?.emailVerificationToken
+    if (result.response.ok && result.body.success === true && typeof token === 'string' && token) {
+      form.emailVerificationToken = token
+      emailVerifiedFor.value = email
+      emailVerificationMessage.value = result.body.message || '이메일 인증을 완료했어요.'
+      stopEmailTimer()
+    } else emailVerificationMessage.value = result.body.message || '인증 코드를 확인해 주세요.'
+  } catch { emailVerificationMessage.value = '이메일 인증 확인 서버에 연결할 수 없어요.' }
+  finally { isConfirmingEmailCode.value = false }
+}
 const getErrorMessage = (status: number, body: ErrorResponse) => {
   if (status === 409 && body.code === 'AUTH_001') return '이미 사용 중인 아이디예요. 다른 아이디를 입력해 주세요.'
   if (status === 409 && body.code === 'AUTH_002') return '이미 사용 중인 이메일이에요. 다른 이메일을 입력해 주세요.'
@@ -106,10 +285,11 @@ const getErrorMessage = (status: number, body: ErrorResponse) => {
 }
 
 const submitSignup = async () => {
+  // 식별·표시 문자열은 전송 직전에 정규화하고 비밀번호는 사용자가 입력한 원문을 유지한다.
   const signup = {
-    loginId: form.loginId, password: form.password, email: form.email, fullName: form.fullName,
+    loginId: form.loginId.trim(), password: form.password, email: form.email.trim(), fullName: form.fullName.trim(),
     nickname: form.nickname.trim(), age: Number(form.age), gender: form.gender, phoneNumber: phoneDigits.value,
-    regionCode: form.regionCode,
+    regionCode: form.regionCode, emailVerificationToken: form.emailVerificationToken,
     consents: [
       { type: 'TERMS_OF_SERVICE', documentVersion: CONSENT_DOCUMENT_VERSION },
       { type: 'PRIVACY_COLLECTION_USE', documentVersion: CONSENT_DOCUMENT_VERSION },
@@ -144,7 +324,11 @@ const next = async () => {
   if (step.value === 3) await submitSignup()
   else step.value += 1
 }
-onBeforeUnmount(() => { if (profilePreviewUrl.value) URL.revokeObjectURL(profilePreviewUrl.value) })
+onBeforeUnmount(() => {
+  if (profilePreviewUrl.value) URL.revokeObjectURL(profilePreviewUrl.value)
+  stopEmailTimer()
+})
+onMounted(loadProvinces)
 </script>
 
 <template>
@@ -157,20 +341,24 @@ onBeforeUnmount(() => { if (profilePreviewUrl.value) URL.revokeObjectURL(profile
         <p v-if="provider" class="provider-note">{{ provider }} 계정에서 받지 못한 정보를 추가로 입력해 주세요.</p>
         <form class="signup-form" @submit.prevent="next">
           <template v-if="step === 0">
-            <div v-if="!provider" class="field"><label for="signup-login-id">아이디</label><input id="signup-login-id" v-model="form.loginId" class="input" autocomplete="username" /></div>
+            <div v-if="!provider" class="field"><label for="signup-login-id">아이디</label><div class="input-action"><input id="signup-login-id" v-model="form.loginId" class="input" autocomplete="username" @input="onLoginIdInput" /><button class="btn btn--secondary" type="button" :disabled="!form.loginId.trim() || isCheckingLoginId" @click="checkLoginId">{{ isCheckingLoginId ? '확인 중' : '중복 확인' }}</button></div><small aria-live="polite" :class="['field-message', { valid: loginIdConfirmed, empty: !loginIdMessage }]">{{ loginIdMessage || '아이디 중복 확인 안내' }}</small></div>
             <div v-if="!provider" class="field"><label for="signup-password">비밀번호</label><input id="signup-password" v-model="form.password" class="input" type="password" autocomplete="new-password" /><small :class="['field-message', { valid: passwordValid }]">영문 대문자·소문자·특수문자를 포함해 8자 이상 입력해 주세요.</small></div>
-            <div class="field"><label for="signup-email">이메일</label><input id="signup-email" v-model="form.email" class="input" type="email" placeholder="haneul@example.com" /><small :class="['field-message', { valid: emailValid, empty: !form.email }]">{{ form.email ? (emailValid ? '올바른 이메일 형식입니다.' : '이메일 형식을 확인해 주세요.') : '이메일 검증 안내' }}</small></div>
+            <div class="field"><label for="signup-email">이메일</label><div class="input-action"><input id="signup-email" v-model="form.email" class="input" type="email" placeholder="haneul@example.com" @input="onEmailInput" /><button class="btn btn--secondary" type="button" :disabled="!emailValid || isSendingEmailCode || emailConfirmed || resendRemainingSeconds > 0" @click="sendEmailVerification">{{ isSendingEmailCode ? '발송 중' : emailCodeSentTo && emailCodeSentTo === form.email.trim() ? (resendRemainingSeconds > 0 ? `재발송 (${resendRemainingSeconds}초)` : '재발송') : '코드 발송' }}</button></div><small :class="['field-message', { valid: emailConfirmed || (emailValid && !emailVerificationMessage), empty: !form.email && !emailVerificationMessage }]">{{ emailVerificationMessage || (form.email ? (emailValid ? '이메일 인증을 진행해 주세요.' : '이메일 형식을 확인해 주세요.') : '이메일 검증 안내') }}</small><RouterLink v-if="emailAlreadyRegistered" class="login-guide" to="/login">이미 가입했다면 로그인하기</RouterLink></div>
+            <div v-if="emailCodeSentTo && emailCodeSentTo === form.email.trim() && !emailConfirmed" class="field"><label for="signup-email-code">이메일 인증 코드</label><div class="input-action"><div class="code-input"><input id="signup-email-code" v-model="emailVerificationCode" class="input" type="text" inputmode="numeric" autocomplete="one-time-code" placeholder="인증 코드 입력" /><span :class="{ expired: codeRemainingSeconds === 0 }">남은 시간 {{ formatTimer(codeRemainingSeconds) }}</span></div><button class="btn btn--secondary" type="button" :disabled="!emailVerificationCode || isConfirmingEmailCode || codeRemainingSeconds === 0" @click="confirmEmailVerification">{{ isConfirmingEmailCode ? '확인 중' : '코드 확인' }}</button></div><small :class="['field-message', { empty: codeRemainingSeconds > 0 }]">{{ codeRemainingSeconds === 0 ? '인증 코드가 만료됐어요. 새 코드를 받아 주세요.' : '이메일 인증 코드 안내' }}</small></div>
           </template>
           <template v-else-if="step === 1">
             <div class="profile-preview"><img v-if="profilePreviewUrl" :src="profilePreviewUrl" alt="선택한 프로필 사진 미리보기" /><div v-else class="default-avatar" role="img" aria-label="기본 프로필 이미지"><span class="avatar-head"></span><span class="avatar-body"></span></div></div>
             <div class="field"><label for="signup-profile">프로필 사진 (선택)</label><FilePicker id="signup-profile" accept="image/jpeg,image/png" hint="JPG 또는 PNG 한 장 · 최대 5MB" :initial-name="form.profile?.name" @change="onProfileChange" /></div>
-            <div class="grid-2"><div class="field"><label for="signup-name">이름</label><input id="signup-name" v-model="form.fullName" class="input" /><small :class="['field-message', { valid: nameValid, empty: !form.fullName }]">{{ form.fullName ? (nameValid ? '사용 가능한 이름입니다.' : '숫자 없이 두 글자 이상 입력해 주세요.') : '이름 검증 안내' }}</small></div><div class="field"><label for="signup-nickname">닉네임</label><div class="input-action"><input id="signup-nickname" v-model="form.nickname" class="input" @input="onNicknameInput" /><button class="btn btn--secondary" type="button" :disabled="!form.nickname.trim() || isCheckingNickname" @click="checkNickname">{{ isCheckingNickname ? '확인 중' : '중복 확인' }}</button></div><small aria-live="polite" :class="['field-message', { valid: nicknameConfirmed, empty: !nicknameMessage }]">{{ nicknameMessage || '닉네임 중복 확인 안내' }}</small></div></div>
+            <div class="grid-2"><div class="field"><label for="signup-name">이름</label><input id="signup-name" v-model="form.fullName" class="input" /><small :class="['field-message', { valid: nameValid, empty: !form.fullName }]">{{ form.fullName ? (nameValid ? '사용 가능한 이름입니다.' : '숫자 없이 두 글자 이상 입력해 주세요.') : '이름 검증 안내' }}</small></div><div class="field"><label for="signup-nickname">닉네임</label><div class="input-action"><input id="signup-nickname" v-model="form.nickname" class="input" @input="onNicknameInput" /><button class="btn btn--secondary" type="button" :disabled="!nicknameValid || isCheckingNickname" @click="checkNickname">{{ isCheckingNickname ? '확인 중' : '중복 확인' }}</button></div><small aria-live="polite" :class="['field-message', { valid: nicknameConfirmed, empty: !nicknameMessage }]">{{ nicknameMessage || '닉네임 중복 확인 안내' }}</small></div></div>
             <div class="field"><label for="signup-age">나이</label><input id="signup-age" v-model.number="form.age" class="input" type="number" min="1" max="120" /><small :class="['field-message', { valid: ageValid, empty: ageValid }]">{{ ageValid ? '나이 검증 안내' : '나이는 1부터 120 사이의 정수로 입력해 주세요.' }}</small></div>
             <fieldset class="choice-group"><legend>성별</legend><label v-for="item in [{ v: 'MALE', l: '남성' }, { v: 'FEMALE', l: '여성' }, { v: 'OTHER', l: '비밀' }]" :key="item.v" :class="{ selected: form.gender === item.v }"><input v-model="form.gender" type="radio" :value="item.v" />{{ item.l }}</label></fieldset>
           </template>
           <template v-else-if="step === 2">
-            <div class="field"><label for="signup-phone">전화번호</label><input id="signup-phone" v-model="form.phone" class="input" inputmode="tel" maxlength="13" placeholder="010-1234-5678" /><small :class="['field-message', { valid: phoneValid, empty: !form.phone }]">{{ form.phone ? (phoneValid ? '올바른 휴대전화 번호입니다.' : '010으로 시작하는 11자리 번호를 입력해 주세요.') : '전화번호 검증 안내' }}</small></div>
-            <div class="field"><label for="signup-region">주소의 시·군·구</label><select id="signup-region" v-model="form.regionCode" class="input" autocomplete="address-level2"><option value="" disabled>시·군·구를 선택하세요</option><option v-for="region in regions" :key="region.code" :value="region.code">{{ region.name }}</option></select></div>
+            <div class="field"><label for="signup-phone">전화번호</label><input id="signup-phone" v-model="form.phone" class="input" inputmode="tel" maxlength="13" placeholder="010-1234-5678" /><small :class="['field-message', { valid: phoneValid, empty: !form.phone }]">{{ form.phone ? (phoneValid ? '올바른 휴대전화 번호입니다.' : '01X로 시작하는 11자리 번호를 입력해 주세요.') : '전화번호 검증 안내' }}</small></div>
+            <div class="grid-2 region-grid">
+              <div class="field"><label for="signup-province">주소의 시·도</label><select id="signup-province" v-model="selectedProvinceCode" class="input" :disabled="isLoadingProvinces || provinces.length === 0" autocomplete="address-level1" @change="onProvinceChange"><option value="" disabled>{{ isLoadingProvinces ? '시·도 불러오는 중...' : '시·도를 선택하세요' }}</option><option v-for="province in provinces" :key="province.code" :value="province.code">{{ province.name }}</option></select><div v-if="provinceError" class="region-error"><small>{{ provinceError }}</small><button type="button" @click="loadProvinces">다시 불러오기</button></div></div>
+              <div class="field"><label for="signup-region">주소의 시·군·구</label><select id="signup-region" v-model="form.regionCode" class="input" :disabled="!selectedProvinceCode || isLoadingDistricts || districts.length === 0" autocomplete="address-level2"><option value="" disabled>{{ isLoadingDistricts ? '시·군·구 불러오는 중...' : '시·군·구를 선택하세요' }}</option><option v-for="district in districts" :key="district.code" :value="district.code">{{ district.name }}</option></select><div v-if="districtError" class="region-error"><small>{{ districtError }}</small><button type="button" @click="onProvinceChange">다시 불러오기</button></div></div>
+            </div>
           </template>
           <template v-else>
             <label class="consent-card"><input v-model="form.terms" type="checkbox" /><span><strong>이용약관 동의 (필수)</strong><small>서비스 이용에 필요한 기본 약관입니다.</small></span></label>
@@ -187,5 +375,6 @@ onBeforeUnmount(() => { if (profilePreviewUrl.value) URL.revokeObjectURL(profile
 </template>
 
 <style scoped>
-.signup-page{display:grid;grid-template-columns:minmax(0,1fr) 280px;gap:24px;align-items:start}.signup-main{padding:34px}.signup-main>.brand-logo{margin-bottom:30px}.signup-main h1{font-size:30px}.stepper{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:18px 0 26px}.stepper span{height:4px;border-radius:9px;background:var(--disabled)}.stepper .active{background:var(--brand)}.signup-form{display:grid;gap:16px}.signup-form .grid-2{align-items:start}.signup-form .input{height:48px}.provider-note,.form-error{padding:12px;border-radius:8px;background:var(--tinted)}.form-error{background:var(--error);color:var(--error-text)}.field-message{display:block;min-height:18px;color:var(--error-text);font-size:12px;line-height:18px}.field-message.valid{color:var(--success-text)}.field-message.empty{visibility:hidden}.profile-preview{display:grid;place-items:center}.profile-preview img,.default-avatar{width:88px;height:88px;border:1px solid var(--border);border-radius:50%;background:var(--tinted);object-fit:cover}.default-avatar{position:relative;overflow:hidden}.avatar-head,.avatar-body{position:absolute;left:50%;display:block;transform:translateX(-50%);background:color-mix(in srgb,var(--brand) 65%,white)}.avatar-head{top:18px;width:28px;height:28px;border-radius:50%}.avatar-body{bottom:-13px;width:62px;height:50px;border-radius:50% 50% 0 0}.input-action{display:grid;grid-template-columns:minmax(0,1fr) 104px;gap:8px;align-items:start}.input-action .btn{width:104px;min-height:48px;white-space:nowrap}.choice-group{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:0;padding:0;border:0}.choice-group legend{margin-bottom:8px;font-weight:700}.choice-group label{padding:13px;border:1px solid var(--border);border-radius:8px;text-align:center}.choice-group label.selected{border-color:var(--brand);background:var(--tinted)}.choice-group input{position:absolute;opacity:0}.consent-card{display:flex;align-items:flex-start;gap:12px;padding:16px;border:1px solid var(--border);border-radius:10px}.consent-card span{display:grid}.consent-card small{color:var(--muted)}.form-actions{display:flex;justify-content:flex-end;gap:8px}.form-actions button:disabled,.input-action button:disabled{cursor:not-allowed;opacity:.6}.signup-guide{position:sticky;top:96px;padding:24px;border-radius:16px;background:var(--tinted)}.signup-guide ol{display:grid;gap:16px;padding-left:22px}.signup-guide li{color:var(--muted)}.signup-guide li.active,.signup-guide li.done{color:var(--text);font-weight:700}.signup-guide p{color:var(--muted);font-size:13px}.complete{text-align:center;padding:50px 10px}.complete>span{display:grid;width:54px;height:54px;margin:0 auto 18px;place-items:center;border-radius:50%;background:var(--success);color:var(--success-text);font-size:26px}@media(max-width:760px){.signup-page{grid-template-columns:1fr}.signup-guide{display:none}.choice-group{grid-template-columns:1fr}.grid-2{grid-template-columns:1fr}.signup-main{padding:24px 18px}}
+.signup-page{display:grid;grid-template-columns:minmax(0,1fr) 280px;gap:24px;align-items:start}.signup-main{padding:34px}.signup-main>.brand-logo{margin-bottom:30px}.signup-main h1{font-size:30px}.stepper{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:18px 0 26px}.stepper span{height:4px;border-radius:9px;background:var(--disabled)}.stepper .active{background:var(--brand)}.signup-form{display:grid;gap:16px}.signup-form .grid-2{align-items:start}.signup-form .input{height:48px}.provider-note,.form-error{padding:12px;border-radius:8px;background:var(--tinted)}.form-error{background:var(--error);color:var(--error-text)}.field-message{display:block;min-height:18px;color:var(--error-text);font-size:12px;line-height:18px}.field-message.valid{color:var(--success-text)}.field-message.empty{visibility:hidden}.login-guide{width:max-content;color:var(--brand);font-size:13px;font-weight:700;text-decoration:underline}.profile-preview{display:grid;place-items:center}.profile-preview img,.default-avatar{width:88px;height:88px;border:1px solid var(--border);border-radius:50%;background:var(--tinted);object-fit:cover}.default-avatar{position:relative;overflow:hidden}.avatar-head,.avatar-body{position:absolute;left:50%;display:block;transform:translateX(-50%);background:color-mix(in srgb,var(--brand) 65%,white)}.avatar-head{top:18px;width:28px;height:28px;border-radius:50%}.avatar-body{bottom:-13px;width:62px;height:50px;border-radius:50% 50% 0 0}.input-action{display:grid;grid-template-columns:minmax(0,1fr) 128px;gap:8px;align-items:start}.input-action .btn{width:128px;min-height:48px;white-space:nowrap}.code-input{position:relative;min-width:0}.code-input .input{padding-right:128px}.code-input span{position:absolute;top:50%;right:14px;color:var(--muted);font-size:12px;font-weight:700;transform:translateY(-50%)}.code-input span.expired{color:var(--error-text)}.choice-group{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:0;padding:0;border:0}.choice-group legend{margin-bottom:8px;font-weight:700}.choice-group label{padding:13px;border:1px solid var(--border);border-radius:8px;text-align:center}.choice-group label.selected{border-color:var(--brand);background:var(--tinted)}.choice-group input{position:absolute;opacity:0}.consent-card{display:flex;align-items:flex-start;gap:12px;padding:16px;border:1px solid var(--border);border-radius:10px}.consent-card span{display:grid}.consent-card small{color:var(--muted)}.form-actions{display:flex;justify-content:flex-end;gap:8px}.form-actions button:disabled,.input-action button:disabled{cursor:not-allowed;opacity:.6}.signup-guide{position:sticky;top:96px;padding:24px;border-radius:16px;background:var(--tinted)}.signup-guide ol{display:grid;gap:16px;padding-left:22px}.signup-guide li{color:var(--muted)}.signup-guide li.active,.signup-guide li.done{color:var(--text);font-weight:700}.signup-guide p{color:var(--muted);font-size:13px}.complete{text-align:center;padding:50px 10px}.complete>span{display:grid;width:54px;height:54px;margin:0 auto 18px;place-items:center;border-radius:50%;background:var(--success);color:var(--success-text);font-size:26px}@media(max-width:760px){.signup-page{grid-template-columns:1fr}.signup-guide{display:none}.choice-group{grid-template-columns:1fr}.grid-2{grid-template-columns:1fr}.signup-main{padding:24px 18px}}@media(max-width:480px){.input-action{grid-template-columns:1fr}.input-action .btn{width:100%}}
+.region-grid{gap:12px}.region-error{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:18px;color:var(--error-text)}.region-error small{font-size:12px}.region-error button{padding:0;border:0;background:transparent;color:var(--brand);font-size:12px;font-weight:700;text-decoration:underline}
 </style>
