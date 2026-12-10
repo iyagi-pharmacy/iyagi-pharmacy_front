@@ -1,5 +1,9 @@
 <script setup lang="ts">
+import { storeToRefs } from 'pinia'
 import { RouterLink } from 'vue-router'
+import { useAuthStore } from '../stores/auth'
+
+const { isLoggedIn, isStaff } = storeToRefs(useAuthStore())
 const items = [
   { to: '/', icon: '⌂', label: '홈' },
   { to: '/medications', icon: '◒', label: '내 약' },
@@ -9,7 +13,7 @@ const items = [
 </script>
 
 <template>
-  <nav class="mobile-nav" aria-label="모바일 주요 메뉴">
+  <nav v-if="isLoggedIn && !isStaff" class="mobile-nav" aria-label="모바일 주요 메뉴">
     <RouterLink v-for="item in items" :key="item.to" :to="item.to">
       <span class="nav-icon" aria-hidden="true">{{ item.icon }}</span><span>{{ item.label }}</span>
     </RouterLink>
