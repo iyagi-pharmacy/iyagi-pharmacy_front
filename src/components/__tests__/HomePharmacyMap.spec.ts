@@ -9,6 +9,7 @@ import { loadKakaoMaps } from '@/lib/kakaoMaps'
 import { useAuthStore } from '@/stores/auth'
 import HomeView from '@/views/HomeView.vue'
 import PickupView from '@/views/PickupView.vue'
+import PharmacyDetailView from '@/views/PharmacyDetailView.vue'
 
 vi.mock('@/lib/kakaoMaps', () => ({ loadKakaoMaps: vi.fn() }))
 
@@ -137,6 +138,7 @@ async function mountHome(
     routes: [
       { path: '/', component: HomeView },
       { path: '/pickup/:pharmacyId', name: 'pickup', component: PickupView },
+      { path: '/pharmacies/:id', name: 'pharmacy-detail', component: PharmacyDetailView },
       { path: '/pharmacies', name: 'pharmacies', component: HomeView },
     ],
   })
@@ -300,6 +302,35 @@ describe('메인 약국 지도', () => {
     await wrapper.get('#home-map-pharmacy').trigger('keydown', { key: 'Escape' })
     expect(wrapper.find('#home-map-pharmacy-options').exists()).toBe(false)
     expect(wrapper.find('.map-pharmacy').exists()).toBe(false)
+  })
+
+  it('마커 상세에서 일반 약국의 실제 상세 화면으로 이동한다', async () => {
+    const pharmacy = {
+      ...partner,
+      externalId: 'ext-99',
+      pharmacyId: null,
+      partnershipApproved: false,
+      name: '정약국',
+    }
+    const { wrapper, auth, router, pinia } = await mountHome('11560', async (page) =>
+      response(page === 1 ? pharmacies(partner) : { ...pharmacies(pharmacy), isEnd: true }),
+    )
+    await auth.login({ loginId: 'fixture', password: 'fixture', autoLogin: false })
+    await flushPromises()
+    await wrapper.get('.map-heading .map-more').trigger('click')
+    await flushPromises()
+    await wrapper.get('#home-map-pharmacy').trigger('click')
+    await wrapper.get('#home-map-pharmacy-options [data-code="ext-99"]').trigger('click')
+    await wrapper.get('.map-pharmacy a').trigger('click')
+    await flushPromises()
+
+    expect(router.currentRoute.value.fullPath).toBe('/pharmacies/kakao-ext-99?regionCode=11560')
+    const detail = mount(PharmacyDetailView, { global: { plugins: [pinia, router] } })
+    await flushPromises()
+    expect(detail.get('h1').text()).toBe('정약국')
+    expect(detail.text()).toContain('08:30–19:00')
+    expect(detail.text()).toContain('일반 약국')
+    expect(detail.find('a[href^="/pickup"]').exists()).toBe(false)
   })
 
   it('넓은 지도에서 겹친 약국 수를 표시하고 숫자를 누르면 개별 핀을 다시 표시한다', async () => {

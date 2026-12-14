@@ -246,6 +246,15 @@ onUnmounted(() => {
         <small>영업 상태는 등록된 운영시간 기준이에요.</small>
         <div class="map-pharmacy-actions">
           <RouterLink
+            class="btn btn--secondary"
+            :to="{
+              name: 'pharmacy-detail',
+              params: { id: `kakao-${selectedPharmacy.externalId}` },
+              query: { regionCode: activeRegionCode },
+            }"
+            >상세 보기</RouterLink
+          >
+          <RouterLink
             v-if="selectedPharmacy.partnershipApproved && selectedPharmacy.pharmacyId !== null"
             class="btn"
             :to="{
