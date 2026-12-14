@@ -3,10 +3,23 @@ import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import FilePicker from '../components/FilePicker.vue'
 import { pharmacies } from '../data/mockData'
+import { useAuthStore } from '../stores/auth'
 
 const route = useRoute()
 const router = useRouter()
-const pharmacy = computed(() => pharmacies.find((item) => item.id === String(route.params.pharmacyId ?? '1')))
+const auth = useAuthStore()
+const pharmacy = computed(() => {
+  const id = String(route.params.pharmacyId ?? '1')
+  const selection = router.options.history.state.mapPickup
+  if (
+    selection && typeof selection === 'object' && !Array.isArray(selection) &&
+    typeof selection.id === 'number' && String(selection.id) === id &&
+    typeof selection.name === 'string' && selection.userId === auth.user?.id
+  ) {
+    return { name: selection.name, partner: true }
+  }
+  return pharmacies.find((item) => item.id === id)
+})
 const prescription = ref<File | null>(null)
 const pickupAt = ref('2026-12-09T17:30')
 const memo = ref('')

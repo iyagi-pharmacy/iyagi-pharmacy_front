@@ -1,0 +1,79 @@
+import closedPharmacy from '../assets/map/type2/closed.svg'
+import closedPartnerPharmacy from '../assets/map/type2/closed-partner.svg'
+import latePharmacy from '../assets/map/type2/late.svg'
+import latePartnerPharmacy from '../assets/map/type2/late-partner.svg'
+import openPharmacy from '../assets/map/type2/open.svg'
+import openPartnerPharmacy from '../assets/map/type2/open-partner.svg'
+import unknownPharmacy from '../assets/map/type2/unknown.svg'
+import unknownPartnerPharmacy from '../assets/map/type2/unknown-partner.svg'
+
+export interface MapPharmacy {
+  externalId: string
+  pharmacyId: number | null
+  name: string
+  latitude: number
+  longitude: number
+  partnershipApproved: boolean
+  todayOpeningHours: { opensAt: string; closesAt: string } | null
+  openingStatus: 'OPEN' | 'CLOSED' | 'UNKNOWN'
+}
+
+export const openingStatusLabels = {
+  OPEN: '영업 중',
+  CLOSED: '영업 종료',
+  UNKNOWN: '영업 상태 미확인',
+}
+
+export const pharmacyMarkerStyles = {
+  open: {
+    label: '영업 중',
+    color: '#28D6AE',
+    image: openPharmacy,
+    partnerImage: openPartnerPharmacy,
+  },
+  late: {
+    label: '오후 6시 이후까지 영업',
+    color: '#9682FF',
+    image: latePharmacy,
+    partnerImage: latePartnerPharmacy,
+  },
+  closed: {
+    label: '영업 종료',
+    color: '#B6C3D1',
+    image: closedPharmacy,
+    partnerImage: closedPartnerPharmacy,
+  },
+  unknown: {
+    label: '영업 상태 미확인',
+    color: '#615b51',
+    image: unknownPharmacy,
+    partnerImage: unknownPartnerPharmacy,
+  },
+}
+
+export function getPharmacyMarkerStyle(pharmacy: MapPharmacy) {
+  if (pharmacy.openingStatus === 'CLOSED') return pharmacyMarkerStyles.closed
+  if (pharmacy.openingStatus === 'UNKNOWN') return pharmacyMarkerStyles.unknown
+
+  const hours = pharmacy.todayOpeningHours
+  if (hours && (hours.closesAt > '18:00' || hours.closesAt < hours.opensAt)) {
+    return pharmacyMarkerStyles.late
+  }
+  return pharmacyMarkerStyles.open
+}
+
+export const lastPharmacyPage = 3
+
+export async function searchPharmacies(regionCode: string, page: number, signal: AbortSignal) {
+  const query = new URLSearchParams({ regionCode, page: String(page) })
+  const response = await fetch(`/api/pharmacies?${query}`, { credentials: 'include', signal })
+  const body = (await response.json()) as {
+    success: boolean
+    data?: { regionName: string; isEnd: boolean; pharmacies: MapPharmacy[] }
+    message?: string
+  }
+  if (!response.ok || !body.success || !body.data) {
+    throw new Error(body.message || '약국을 불러오지 못했어요.')
+  }
+  return body.data
+}
