@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import PharmacyResults from './PharmacyResults.vue'
 import KakaoMap from './KakaoMap.vue'
 import MapDropdown from './MapDropdown.vue'
 import { getDistricts, getProvinces, type RegionOption } from '../lib/regions'
@@ -41,7 +42,23 @@ const visiblePharmacies = computed(() =>
       (!onlyPartner.value || item.partnershipApproved) && item.name.includes(query.value.trim()),
   ),
 )
+const listPage = ref(1)
+const pageSize = 5
+const pageCount = computed(() => Math.ceil(visiblePharmacies.value.length / pageSize))
+const pageItems = computed(() => {
+  const start = (listPage.value - 1) * pageSize
+  return visiblePharmacies.value.slice(start, start + pageSize)
+})
+
+// 서버는 15개씩 반환한다. 마지막 목록 페이지에 도달하면 다음 결과를 미리 받는다.
+watch([listPage, pageCount, loading, query, onlyPartner], () => {
+  if (!props.full || !page.value || loading.value || error.value) return
+  if (listPage.value >= pageCount.value || query.value.trim() || onlyPartner.value) {
+    void loadNextPage()
+  }
+})
 watch([query, onlyPartner, activeRegionCode], () => {
+  listPage.value = 1
   selectedId.value = ''
 })
 const selectedPharmacy = computed(() =>
@@ -198,7 +215,7 @@ onUnmounted(() => {
         </div>
 
         <button
-          v-if="page && !isEnd && page < lastPharmacyPage && !loading && !error"
+          v-if="!full && page && !isEnd && page < lastPharmacyPage && !loading && !error"
           type="button"
           class="btn btn--secondary map-more"
           @click="loadNextPage"
@@ -313,14 +330,14 @@ onUnmounted(() => {
         </li>
       </ul>
     </div>
-    <ul v-if="full && visiblePharmacies.length" class="results" aria-label="약국 검색 결과">
-      <li v-for="item in visiblePharmacies" :key="item.externalId">
-        <RouterLink :to="pharmacyDetailRoute(item, activeRegionCode)">
-          <strong>{{ item.name }}</strong>
-          <span>{{ openingStatusLabels[item.openingStatus] }}</span>
-        </RouterLink>
-      </li>
-    </ul>
+    <PharmacyResults
+      v-if="full && pageItems.length"
+      v-model="listPage"
+      :items="pageItems"
+      :region-code="activeRegionCode"
+      :count="visiblePharmacies.length"
+      :page-count="pageCount"
+    />
   </section>
 </template>
 

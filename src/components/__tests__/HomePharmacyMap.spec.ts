@@ -493,3 +493,37 @@ it('약국 찾기에서 이름과 제휴 여부로 필터링하고 유형별 상
   expect(view.findAll('.results a')).toHaveLength(1)
   expect(view.get('.results a').text()).toContain(partner.name)
 })
+
+it('목록만 5개씩 나누고 다음 서버 결과를 합친 뒤 필터 변경 시 첫 페이지로 돌아간다', async () => {
+  const items = Array.from({ length: 17 }, (_, i) => ({
+    ...partner,
+    externalId: String(i + 1),
+    pharmacyId: i + 1,
+    name: `약국 ${i + 1}호`,
+  }))
+  const { router, pinia, auth, wrapper, createMarker } = await mountHome('11560', async (page) =>
+    response({ pharmacies: page === 1 ? items.slice(0, 15) : items.slice(15), isEnd: page === 2 }),
+  )
+  wrapper.unmount()
+  await auth.login({ loginId: 'fixture', password: 'fixture', autoLogin: false })
+  const view = mount(PharmacyMapView, { global: { plugins: [pinia, router] } })
+  await flushPromises()
+  const next = () => view.get('button[aria-label="다음 페이지"]').trigger('click')
+  expect(view.findAll('.results li')).toHaveLength(5)
+  expect(createMarker).toHaveBeenCalledTimes(15)
+  expect(view.get('.results').text()).toContain('오늘 08:30–19:00')
+  await next()
+  expect(view.get('.results strong').text()).toBe('약국 6호')
+  expect(createMarker).toHaveBeenCalledTimes(15)
+  await next()
+  await flushPromises()
+  expect(createMarker).toHaveBeenCalledTimes(17)
+  await next()
+  expect(view.findAll('.results li')).toHaveLength(2)
+  expect(view.get('button[aria-label="다음 페이지"]').attributes('disabled')).toBeDefined()
+  await view.get('input[type="checkbox"]').setValue(true)
+  expect(view.get('[aria-current="page"]').text()).toBe('1')
+  await view.get('input[type="search"]').setValue('17호')
+  expect(view.get('.results strong').text()).toBe('약국 17호')
+  expect(view.find('nav[aria-label="약국 목록 페이지"]').exists()).toBe(false)
+})
