@@ -3,10 +3,10 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import BrandLogo from '../components/BrandLogo.vue'
 import FilePicker from '../components/FilePicker.vue'
+import { getDistricts, getProvinces, type RegionOption } from '../lib/regions'
 
 type Gender = 'MALE' | 'FEMALE' | 'OTHER'
 type ErrorResponse = { code?: string; message?: string; success?: boolean; data?: { emailVerificationToken?: string; expiresInSeconds?: number; resendAfterSeconds?: number } }
-type RegionOption = { code: string; name: string }
 
 const SIGNUP_URL = '/api/auth/signup'
 const LOGIN_ID_AVAILABILITY_URL = '/api/auth/login-id-availability'
@@ -82,20 +82,12 @@ const currentStepValid = computed(() => {
   return false
 })
 
-const readRegionResponse = async (response: Response, key: 'provinces' | 'districts') => {
-  const body = (await response.json()) as { success?: boolean; data?: RegionOption[] | { provinces?: RegionOption[]; districts?: RegionOption[] }; message?: string }
-  const data = Array.isArray(body.data) ? body.data : body.data?.[key]
-  if (!response.ok || body.success !== true || !Array.isArray(data)) throw new Error(body.message || '지역 목록을 불러오지 못했어요.')
-  return data.filter((item) => typeof item.code === 'string' && typeof item.name === 'string')
-}
-
 // 시·도 목록은 화면 진입 시 조회하고 실패하면 사용자가 같은 단계에서 다시 요청할 수 있게 한다.
 const loadProvinces = async () => {
   isLoadingProvinces.value = true
   provinceError.value = ''
   try {
-    const response = await fetch('/api/regions/provinces')
-    provinces.value = await readRegionResponse(response, 'provinces')
+    provinces.value = await getProvinces()
   } catch (requestError) {
     provinces.value = []
     provinceError.value = requestError instanceof Error ? requestError.message : '시·도 목록을 불러오지 못했어요.'
@@ -115,8 +107,7 @@ const onProvinceChange = async () => {
   }
   isLoadingDistricts.value = true
   try {
-    const response = await fetch(`/api/regions/districts?provinceCode=${encodeURIComponent(provinceCode)}`)
-    const requestedDistricts = await readRegionResponse(response, 'districts')
+    const requestedDistricts = await getDistricts(provinceCode)
     // 늦게 도착한 이전 시·도의 응답은 현재 선택의 목록을 덮어쓰지 않는다.
     if (requestGeneration !== districtRequestGeneration || selectedProvinceCode.value !== provinceCode) return
     districts.value = requestedDistricts

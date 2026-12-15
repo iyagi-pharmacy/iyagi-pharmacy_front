@@ -11,6 +11,7 @@ export interface AuthUser {
   loginId: string
   nickname: string
   role: UserRole
+  regionCode: string
   pharmacyId?: number | null
 }
 

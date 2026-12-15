@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
-import KakaoMap from '../components/KakaoMap.vue'
+import HomePharmacyMap from '../components/HomePharmacyMap.vue'
 import StatusBadge from '../components/StatusBadge.vue'
-import IconPill from '../components/icons/IconPill.vue'
-import { pharmacies } from '../data/mockData'
+import { useAuthStore } from '../stores/auth'
 
 const router = useRouter()
+const auth = useAuthStore()
 const query = ref('')
 const submitSearch = () => router.push({ path: '/consult', query: { q: query.value } })
 </script>
@@ -33,40 +33,12 @@ const submitSearch = () => router.push({ path: '/consult', query: { q: query.val
       </div>
     </section>
 
-    <section class="hero-map" aria-labelledby="nearby-title">
-      <div class="map-heading">
-        <div>
-          <p class="eyebrow">대림역 주변</p>
-          <h2 id="nearby-title">가까운 제휴 약국</h2>
-        </div>
-        <RouterLink to="/pharmacies">전체 지도</RouterLink>
-      </div>
-      <KakaoMap />
-    </section>
-
-    <section class="home-section pharmacy-section">
-      <div class="section-heading">
-        <div>
-          <p class="eyebrow">오늘 바로 예약</p>
-          <h2 class="section-title">가까운 약국</h2>
-        </div>
-        <RouterLink to="/pharmacies">더 찾아보기</RouterLink>
-      </div>
-      <div class="pharmacy-list">
-        <RouterLink
-          v-for="pharmacy in pharmacies.slice(0, 2)"
-          :key="pharmacy.name"
-          to="/pharmacies"
-          class="pharmacy-row"
-        >
-          <span class="pharmacy-icon"><IconPill /></span
-          ><span
-            ><strong>{{ pharmacy.name }}</strong
-            ><small>{{ pharmacy.distance }} · {{ pharmacy.hours }} · 제휴 약국</small></span
-          ><span class="details">상세보기</span>
-        </RouterLink>
-      </div>
-    </section>
+    <HomePharmacyMap
+      v-if="auth.initialized && auth.user"
+      :key="`${auth.user.id}:${auth.user.regionCode}`"
+      :user-id="auth.user.id"
+      :region-code="auth.user.regionCode"
+    />
 
     <section class="home-section reservation-section">
       <div class="section-heading">
@@ -97,8 +69,8 @@ const submitSearch = () => router.push({ path: '/consult', query: { q: query.val
   gap: 54px 64px;
 }
 .hero-copy {
-  align-self: center;
-  padding: 30px 0;
+  align-self: start;
+  padding: clamp(32px, 5vw, 64px) 0 0;
 }
 .hero-copy h1 {
   margin-bottom: 18px;
@@ -161,18 +133,12 @@ const submitSearch = () => router.push({ path: '/consult', query: { q: query.val
   color: var(--muted);
   font-size: 12px;
 }
-.map-heading,
 .section-heading {
   display: flex;
   align-items: end;
   justify-content: space-between;
   gap: 16px;
 }
-.map-heading h2 {
-  margin-bottom: 18px;
-  font-size: 23px;
-}
-.map-heading a,
 .section-heading a {
   margin-bottom: 18px;
   font-size: 13px;
@@ -180,39 +146,6 @@ const submitSearch = () => router.push({ path: '/consult', query: { q: query.val
 }
 .home-section {
   grid-column: 1/-1;
-}
-.pharmacy-list {
-  border-top: 1px solid var(--border);
-}
-.pharmacy-row {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 14px;
-  padding: 20px 4px;
-  border-bottom: 1px solid var(--border);
-}
-.pharmacy-row small {
-  display: block;
-  margin-top: 4px;
-  color: var(--muted);
-  overflow-wrap: anywhere;
-}
-.pharmacy-icon {
-  display: grid;
-  width: 44px;
-  height: 44px;
-  place-items: center;
-  border-radius: 12px;
-  background: var(--tinted);
-}
-.pharmacy-icon svg {
-  width: 32px;
-  height: 32px;
-}
-.details {
-  font-size: 13px;
-  font-weight: 700;
 }
 .reservation-card {
   display: grid;
@@ -285,9 +218,6 @@ const submitSearch = () => router.push({ path: '/consult', query: { q: query.val
   .hero-map {
     order: 2;
   }
-  .pharmacy-section {
-    order: 3;
-  }
   .reservation-section {
     order: 1;
   }
@@ -302,12 +232,6 @@ const submitSearch = () => router.push({ path: '/consult', query: { q: query.val
   }
   .hero-copy h1 {
     font-size: 34px;
-  }
-  .pharmacy-row {
-    grid-template-columns: auto minmax(0, 1fr);
-  }
-  .pharmacy-row .details {
-    grid-column: 2;
   }
 }
 </style>

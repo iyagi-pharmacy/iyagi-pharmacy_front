@@ -1,8 +1,39 @@
-interface MapInstance {
+export interface MapInstance {
+  panTo(position: object): void
+  setCenter(position: object): void
+  getLevel(): number
+  setLevel(level: number, options?: { animate: boolean; anchor: object }): void
+  getProjection(): { containerPointFromCoords(position: object): { x: number; y: number } }
   relayout(): void // 지도 크기 변경 시 호출
 }
 
-interface MapsSdk {
+export interface MarkerInstance {
+  setMap(map: MapInstance | null): void
+  setZIndex(zIndex: number): void
+}
+
+export interface MapsSdk {
+  event: {
+    addListener(map: MapInstance, event: 'idle', listener: () => void): void
+    removeListener(map: MapInstance, event: 'idle', listener: () => void): void
+  }
+  CustomOverlay: new (options: {
+    map: MapInstance
+    position: object
+    content: HTMLElement
+    clickable: boolean
+    yAnchor: number
+    zIndex?: number
+  }) => MarkerInstance
+  services: {
+    Status: { OK: string }
+    Geocoder: new () => {
+      addressSearch(
+        address: string,
+        callback: (results: { x: string; y: string }[], status: string) => void,
+      ): void
+    }
+  }
   load(callback: () => void): void // SDK 초기화 후 콜백 호출
   LatLng: new (latitude: number, longitude: number) => object // 위도 경도 객체 생성
   Map: new (container: HTMLElement, options: { center: object; level: number }) => MapInstance // 지도 객체 생성
@@ -68,7 +99,7 @@ export function loadKakaoMaps(): Promise<MapsSdk> {
     }
 
     script.async = true
-    script.src = `https://dapi.kakao.com/v2/maps/sdk.js?appkey=${encodeURIComponent(appKey)}&autoload=false`
+    script.src = `https://dapi.kakao.com/v2/maps/sdk.js?appkey=${encodeURIComponent(appKey)}&autoload=false&libraries=services`
     script.onload = initialize
     script.onerror = fail
     document.head.appendChild(script)
