@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { loadKakaoMaps } from '@/lib/kakaoMaps'
 import { useAuthStore } from '@/stores/auth'
+import PharmacyMapView from '@/views/PharmacyMapView.vue'
 import HomeView from '@/views/HomeView.vue'
 import PickupView from '@/views/PickupView.vue'
 import PharmacyDetailView from '@/views/PharmacyDetailView.vue'
@@ -466,4 +467,29 @@ describe('약국 상세 직접 접근', () => {
     expect(detail.text()).toContain('찾을 수 없어요')
     expect(detail.find('button').exists()).toBe(false)
   })
+})
+
+it('약국 찾기에서 이름과 제휴 여부로 필터링하고 유형별 상세 링크를 제공한다', async () => {
+  const regular = {
+    ...partner,
+    name: '영등포약국',
+    externalId: '99',
+    pharmacyId: null,
+    partnershipApproved: false,
+  }
+  const { router, pinia, auth, wrapper } = await mountHome('11560', async () =>
+    response(pharmacies(partner, regular)),
+  )
+  wrapper.unmount()
+  await auth.login({ loginId: 'fixture', password: 'fixture', autoLogin: false })
+  const view = mount(PharmacyMapView, { global: { plugins: [pinia, router] } })
+  await flushPromises()
+  expect(view.get('.results a[href="/pharmacies/42"]').text()).toContain(partner.name)
+  await view.get('input[type="search"]').setValue('영등포')
+  expect(view.get('.results a').attributes('href')).toBe('/pharmacies/kakao-99?regionCode=11560')
+  await view.get('input[type="checkbox"]').setValue(true)
+  expect(view.text()).toContain('조건에 맞는 약국이 없어요')
+  await view.get('input[type="search"]').setValue('')
+  expect(view.findAll('.results a')).toHaveLength(1)
+  expect(view.get('.results a').text()).toContain(partner.name)
 })

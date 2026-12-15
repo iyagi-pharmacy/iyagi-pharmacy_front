@@ -40,6 +40,13 @@ let needsFallbackCenter = false
 function updateMarkers() {
   if (!maps || !map) return
   const firstPharmacy = props.pharmacies?.[0]
+  const visibleIds = new Set(props.pharmacies?.map(item => item.externalId))
+  for (const [id, overlay] of markers) {
+    if (!visibleIds.has(id)) {
+      removeOverlay(overlay)
+      markers.delete(id)
+    }
+  }
   if (needsFallbackCenter && firstPharmacy) {
     map.panTo(new maps.LatLng(firstPharmacy.latitude, firstPharmacy.longitude))
     centerNotice.value = '가입 지역의 중심을 찾지 못해 조회된 약국 위치를 표시해요.'

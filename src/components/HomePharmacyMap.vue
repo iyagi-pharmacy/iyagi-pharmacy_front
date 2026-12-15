@@ -13,7 +13,7 @@ import {
   type MapPharmacy,
 } from '../lib/pharmacySearch'
 
-const props = defineProps<{ regionCode: string }>()
+const props = defineProps<{ full?: boolean; regionCode: string }>()
 const provinceRequest = new AbortController()
 let pharmacyRequest = new AbortController()
 const activeRegionCode = ref(props.regionCode)
@@ -33,12 +33,23 @@ const isEnd = ref(false)
 const loading = ref(false)
 const error = ref('')
 const selectedId = ref('')
+const query = ref('')
+const onlyPartner = ref(false)
+const visiblePharmacies = computed(() =>
+  pharmacies.value.filter(
+    (item) =>
+      (!onlyPartner.value || item.partnershipApproved) && item.name.includes(query.value.trim()),
+  ),
+)
+watch([query, onlyPartner, activeRegionCode], () => {
+  selectedId.value = ''
+})
 const selectedPharmacy = computed(() =>
-  pharmacies.value.find(({ externalId }) => externalId === selectedId.value),
+  visiblePharmacies.value.find(({ externalId }) => externalId === selectedId.value),
 )
 
 const pharmacyOptions = computed(() =>
-  pharmacies.value.map((pharmacy) => ({
+  visiblePharmacies.value.map((pharmacy) => ({
     code: pharmacy.externalId,
     name: pharmacy.name,
     detail: pharmacy.partnershipApproved ? '승인된 제휴 약국' : '일반 약국',
@@ -194,7 +205,7 @@ onUnmounted(() => {
         >
           약국 더 보기
         </button>
-        <RouterLink to="/pharmacies">전체 지도</RouterLink>
+        <RouterLink v-if="!full" to="/pharmacies">전체 지도</RouterLink>
       </div>
     </div>
     <div v-if="provinceError || districtError" class="map-message region-error" role="status">
@@ -203,16 +214,26 @@ onUnmounted(() => {
         지역 목록 다시 시도
       </button>
     </div>
+    <div v-if="full" class="filters">
+      <input
+        v-model="query"
+        type="search"
+        class="input"
+        aria-label="조회한 약국 이름 검색"
+        placeholder="조회한 약국 이름 검색"
+      />
+      <label><input v-model="onlyPartner" type="checkbox" /> 제휴 약국만 보기</label>
+    </div>
     <KakaoMap
       v-if="regionName"
       :key="`${activeRegionCode}:${regionName}`"
       :region-name="regionName"
-      :pharmacies="pharmacies"
+      :pharmacies="visiblePharmacies"
       :selected-pharmacy="selectedPharmacy"
       @select="selectedId = $event"
     >
       <MapDropdown
-        v-if="pharmacies.length"
+        v-if="visiblePharmacies.length"
         id="home-map-pharmacy"
         v-model="selectedId"
         class="map-picker"
@@ -280,6 +301,7 @@ onUnmounted(() => {
         선택한 지역에서 조회된 약국이 없어요.
       </p>
 
+      <p v-else-if="page && !visiblePharmacies.length" role="status">조건에 맞는 약국이 없어요.</p>
       <ul v-if="pharmacies.length" class="map-legend" aria-label="약국 마커 범례">
         <li v-for="style in pharmacyMarkerStyles" :key="style.label">
           <img :src="style.image" alt="" width="22" height="24" />
@@ -291,10 +313,29 @@ onUnmounted(() => {
         </li>
       </ul>
     </div>
+    <ul v-if="full && visiblePharmacies.length" class="results" aria-label="약국 검색 결과">
+      <li v-for="item in visiblePharmacies" :key="item.externalId">
+        <RouterLink :to="pharmacyDetailRoute(item, activeRegionCode)">
+          <strong>{{ item.name }}</strong>
+          <span>{{ openingStatusLabels[item.openingStatus] }}</span>
+        </RouterLink>
+      </li>
+    </ul>
   </section>
 </template>
 
 <style scoped>
+.filters {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+.filters input[type='search'] {
+  max-width: 320px;
+}
+
 .map-heading {
   display: flex;
   align-items: end;
