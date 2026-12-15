@@ -213,10 +213,13 @@ describe('메인 약국 지도', () => {
     expect(wrapper.get('.map-pharmacy').text()).toContain('영업 중')
     expect(wrapper.get('.map-pharmacy').text()).toContain('08:30–19:00')
     expect(wrapper.get('.map-pharmacy').text()).toContain('등록된 운영시간 기준')
+    expect(wrapper.find('a[href="/pharmacies/42"]').exists()).toBe(true)
     await wrapper.get('a[href="/pickup/42"]').trigger('click')
     await flushPromises()
     expect(router.currentRoute.value.params.pharmacyId).toBe('42')
+    vi.mocked(fetch).mockResolvedValueOnce(response(partner))
     const pickup = mount(PickupView, { global: { plugins: [pinia, router] } })
+    await flushPromises()
     expect(pickup.text()).toContain('서울제휴약국 픽업 예약')
   })
 
@@ -307,7 +310,7 @@ describe('메인 약국 지도', () => {
   it('마커 상세에서 일반 약국의 실제 상세 화면으로 이동한다', async () => {
     const pharmacy = {
       ...partner,
-      externalId: 'ext-99',
+      externalId: '99',
       pharmacyId: null,
       partnershipApproved: false,
       name: '정약국',
@@ -320,13 +323,28 @@ describe('메인 약국 지도', () => {
     await wrapper.get('.map-heading .map-more').trigger('click')
     await flushPromises()
     await wrapper.get('#home-map-pharmacy').trigger('click')
-    await wrapper.get('#home-map-pharmacy-options [data-code="ext-99"]').trigger('click')
+    await wrapper.get('#home-map-pharmacy-options [data-code="99"]').trigger('click')
     await wrapper.get('.map-pharmacy a').trigger('click')
     await flushPromises()
 
-    expect(router.currentRoute.value.fullPath).toBe('/pharmacies/kakao-ext-99?regionCode=11560')
+    expect(router.currentRoute.value.fullPath).toBe('/pharmacies/kakao-99?regionCode=11560')
+    vi.mocked(fetch).mockResolvedValueOnce(
+      response({
+        ...pharmacy,
+        address: '서울 영등포구',
+        phone: '02-123-4567',
+        openingHours: { 8: { opensAt: '10:00', closesAt: '14:00' } },
+      }),
+    )
     const detail = mount(PharmacyDetailView, { global: { plugins: [pinia, router] } })
     await flushPromises()
+    expect(fetch).toHaveBeenLastCalledWith(
+      '/api/pharmacies/kakao/99?regionCode=11560',
+      expect.objectContaining({ credentials: 'include' }),
+    )
+    expect(detail.text()).toContain('공휴일10:00–14:00')
+    expect(detail.text()).toContain('서울 영등포구')
+    expect(detail.get('a[href^="tel:"]').text()).toBe('02-123-4567')
     expect(detail.get('h1').text()).toBe('정약국')
     expect(detail.text()).toContain('08:30–19:00')
     expect(detail.text()).toContain('일반 약국')
@@ -390,5 +408,62 @@ describe('메인 약국 지도', () => {
     ])
     expect(wrapper.text()).toContain('선택한 지역에서 조회된 약국이 없어요')
     expect(createMarker).not.toHaveBeenCalled()
+  })
+})
+
+describe('약국 상세 직접 접근', () => {
+  it('제휴 약국 상세 조회 후 픽업 진입 시 승인이 해제되면 신청을 차단한다', async () => {
+    const { router, pinia, fetchMock } = await mountHome('11560', async () =>
+      response(pharmacies()),
+    )
+    await router.push('/pharmacies/42')
+    fetchMock.mockResolvedValueOnce(
+      response({
+        ...partner,
+        latitude: null,
+        longitude: null,
+        openingHours: null,
+        todayOpeningHours: null,
+        openingStatus: 'UNKNOWN',
+      }),
+    )
+    const detail = mount(PharmacyDetailView, { global: { plugins: [pinia, router] } })
+    await flushPromises()
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      '/api/pharmacies/42',
+      expect.objectContaining({ credentials: 'include' }),
+    )
+    expect(detail.text()).toContain('운영시간 정보 없음')
+    expect(detail.text()).toContain('지도 위치 정보가 없어요')
+    await detail.get('a[href="/pickup/42"]').trigger('click')
+    await flushPromises()
+    detail.unmount()
+    fetchMock.mockResolvedValueOnce(
+      response({ ...partner, partnershipApproved: false, pharmacyId: null }),
+    )
+    const pickup = mount(PickupView, { global: { plugins: [pinia, router] } })
+    await flushPromises()
+    expect(pickup.text()).toContain('픽업을 예약할 수 없어요')
+    expect(pickup.find('form').exists()).toBe(false)
+  })
+
+  it('지역 코드 누락은 요청하지 않고 일시 오류만 재시도한다', async () => {
+    const { router, pinia, fetchMock } = await mountHome('11560', async () =>
+      response(pharmacies()),
+    )
+    await router.push('/pharmacies/kakao-99')
+    fetchMock.mockClear()
+    const detail = mount(PharmacyDetailView, { global: { plugins: [pinia, router] } })
+    await flushPromises()
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(detail.text()).toContain('찾을 수 없어요')
+    fetchMock.mockResolvedValueOnce(response(null, 503)).mockResolvedValueOnce(response(null, 404))
+    await router.push('/pharmacies/kakao-99?regionCode=11560')
+    await flushPromises()
+    await detail.get('button').trigger('click')
+    await flushPromises()
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(detail.text()).toContain('찾을 수 없어요')
+    expect(detail.find('button').exists()).toBe(false)
   })
 })

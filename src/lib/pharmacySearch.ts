@@ -77,3 +77,38 @@ export async function searchPharmacies(regionCode: string, page: number, signal:
   }
   return body.data
 }
+
+export interface PharmacyDetail extends Omit<MapPharmacy, 'externalId' | 'latitude' | 'longitude'> {
+  externalId: string | null
+  latitude: number | null
+  longitude: number | null
+  address: string | null
+  phone: string | null
+  openingHours: Record<number, MapPharmacy['todayOpeningHours']> | null
+}
+
+export function pharmacyDetailRoute(pharmacy: MapPharmacy, regionCode: string) {
+  const name = 'pharmacy-detail'
+  return pharmacy.partnershipApproved && pharmacy.pharmacyId !== null
+    ? { name, params: { id: pharmacy.pharmacyId } }
+    : { name, params: { id: `kakao-${pharmacy.externalId}` }, query: { regionCode } }
+}
+
+export async function getPharmacyDetail(id: string, regionCode: unknown, signal: AbortSignal) {
+  let path: string
+  if (/^[1-9]\d*$/.test(id)) {
+    path = id
+  } else if (
+    /^kakao-\d{1,80}$/.test(id) &&
+    typeof regionCode === 'string' &&
+    /^\d{5}$/.test(regionCode)
+  ) {
+    path = `kakao/${id.slice(6)}?regionCode=${regionCode}`
+  } else return null
+
+  const response = await fetch(`/api/pharmacies/${path}`, { credentials: 'include', signal })
+  if (response.status === 404 || response.status === 400) return null
+  const body = (await response.json()) as { success: boolean; data?: PharmacyDetail }
+  if (!response.ok || !body.success || !body.data) throw new Error('약국 조회 실패')
+  return body.data
+}

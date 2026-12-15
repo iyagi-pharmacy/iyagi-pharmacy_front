@@ -1,25 +1,14 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import FilePicker from '../components/FilePicker.vue'
-import { pharmacies } from '../data/mockData'
-import { useAuthStore } from '../stores/auth'
+import { usePharmacyDetail } from '../lib/usePharmacyDetail'
 
 const route = useRoute()
 const router = useRouter()
-const auth = useAuthStore()
-const pharmacy = computed(() => {
-  const id = String(route.params.pharmacyId ?? '1')
-  const selection = router.options.history.state.mapPickup
-  if (
-    selection && typeof selection === 'object' && !Array.isArray(selection) &&
-    typeof selection.id === 'number' && String(selection.id) === id &&
-    typeof selection.name === 'string' && selection.userId === auth.user?.id
-  ) {
-    return { name: selection.name, partner: true }
-  }
-  return pharmacies.find((item) => item.id === id)
-})
+const { pharmacy, loading, failed, retry, pickupId } = usePharmacyDetail(
+  () => String(route.params.pharmacyId ?? ''),
+)
 const prescription = ref<File | null>(null)
 const pickupAt = ref('2026-12-09T17:30')
 const memo = ref('')
@@ -28,7 +17,7 @@ const paymentFailed = ref(false)
 
 const onFile = (file: File | null) => { prescription.value = file }
 const submit = () => {
-  if (!pharmacy.value?.partner) { error.value = '픽업 가능한 제휴 약국을 다시 선택해 주세요.'; return }
+  if (!pickupId.value) { error.value = '픽업 가능한 제휴 약국을 다시 선택해 주세요.'; return }
   if (!prescription.value || !pickupAt.value) { error.value = '처방전과 픽업 시간을 모두 입력해 주세요.'; return }
   if (paymentFailed.value) { error.value = '테스트 결제에 실패했습니다. 입력 내용은 유지되니 다시 시도해 주세요.'; paymentFailed.value = false; return }
   router.push('/reservations/DL-1203')
@@ -37,7 +26,12 @@ const submit = () => {
 
 <template>
   <main class="page page--narrow">
-    <section v-if="!pharmacy" class="empty-state"><h1>약국 정보를 찾을 수 없어요</h1><p>약국 목록에서 픽업할 약국을 다시 선택해 주세요.</p><RouterLink class="btn" to="/pharmacies">약국 목록으로</RouterLink></section>
+    <section v-if="loading" class="empty-state" role="status">제휴 상태를 확인하고 있어요.</section>
+    <section v-else-if="failed" class="empty-state">
+      <p role="alert">약국 정보를 불러오지 못했어요.</p>
+      <button type="button" class="btn" @click="retry++">다시 시도</button>
+    </section>
+    <section v-else-if="!pharmacy || !pickupId || String(pickupId) !== route.params.pharmacyId" class="empty-state"><h1>픽업을 예약할 수 없어요</h1><p>약국 목록에서 픽업할 약국을 다시 선택해 주세요.</p><RouterLink class="btn" to="/pharmacies">약국 목록으로</RouterLink></section>
     <template v-else><p class="eyebrow">{{ pharmacy.name }} 픽업 예약</p><h1 class="page-title">처방약 픽업을 신청하세요</h1><p class="page-lead">전자처방전 한 개와 방문 가능한 시간을 등록해 주세요.</p>
     <form class="pickup-form" @submit.prevent="submit">
       <section class="panel stack">

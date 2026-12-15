@@ -8,11 +8,12 @@ import {
   lastPharmacyPage,
   openingStatusLabels,
   pharmacyMarkerStyles,
+  pharmacyDetailRoute,
   searchPharmacies,
   type MapPharmacy,
 } from '../lib/pharmacySearch'
 
-const props = defineProps<{ userId: number; regionCode: string }>()
+const props = defineProps<{ regionCode: string }>()
 const provinceRequest = new AbortController()
 let pharmacyRequest = new AbortController()
 const activeRegionCode = ref(props.regionCode)
@@ -247,11 +248,7 @@ onUnmounted(() => {
         <div class="map-pharmacy-actions">
           <RouterLink
             class="btn btn--secondary"
-            :to="{
-              name: 'pharmacy-detail',
-              params: { id: `kakao-${selectedPharmacy.externalId}` },
-              query: { regionCode: activeRegionCode },
-            }"
+            :to="pharmacyDetailRoute(selectedPharmacy, activeRegionCode)"
             >상세 보기</RouterLink
           >
           <RouterLink
@@ -260,13 +257,6 @@ onUnmounted(() => {
             :to="{
               name: 'pickup',
               params: { pharmacyId: selectedPharmacy.pharmacyId },
-              state: {
-                mapPickup: {
-                  id: selectedPharmacy.pharmacyId,
-                  name: selectedPharmacy.name,
-                  userId,
-                },
-              },
             }"
             >픽업 예약</RouterLink
           >
