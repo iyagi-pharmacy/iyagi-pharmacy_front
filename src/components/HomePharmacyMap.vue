@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import PharmacyResults from './PharmacyResults.vue'
 import KakaoMap from './KakaoMap.vue'
 import MapDropdown from './MapDropdown.vue'
 import { getDistricts, getProvinces, type RegionOption } from '../lib/regions'
@@ -8,11 +9,12 @@ import {
   lastPharmacyPage,
   openingStatusLabels,
   pharmacyMarkerStyles,
+  pharmacyDetailRoute,
   searchPharmacies,
   type MapPharmacy,
 } from '../lib/pharmacySearch'
 
-const props = defineProps<{ userId: number; regionCode: string }>()
+const props = defineProps<{ full?: boolean; regionCode: string }>()
 const provinceRequest = new AbortController()
 let pharmacyRequest = new AbortController()
 const activeRegionCode = ref(props.regionCode)
@@ -32,12 +34,39 @@ const isEnd = ref(false)
 const loading = ref(false)
 const error = ref('')
 const selectedId = ref('')
+const query = ref('')
+const onlyPartner = ref(false)
+const visiblePharmacies = computed(() =>
+  pharmacies.value.filter(
+    (item) =>
+      (!onlyPartner.value || item.partnershipApproved) && item.name.includes(query.value.trim()),
+  ),
+)
+const listPage = ref(1)
+const pageSize = 5
+const pageCount = computed(() => Math.ceil(visiblePharmacies.value.length / pageSize))
+const pageItems = computed(() => {
+  const start = (listPage.value - 1) * pageSize
+  return visiblePharmacies.value.slice(start, start + pageSize)
+})
+
+// 서버는 15개씩 반환한다. 마지막 목록 페이지에 도달하면 다음 결과를 미리 받는다.
+watch([listPage, pageCount, loading, query, onlyPartner], () => {
+  if (!props.full || !page.value || loading.value || error.value) return
+  if (listPage.value >= pageCount.value || query.value.trim() || onlyPartner.value) {
+    void loadNextPage()
+  }
+})
+watch([query, onlyPartner, activeRegionCode], () => {
+  listPage.value = 1
+  selectedId.value = ''
+})
 const selectedPharmacy = computed(() =>
-  pharmacies.value.find(({ externalId }) => externalId === selectedId.value),
+  visiblePharmacies.value.find(({ externalId }) => externalId === selectedId.value),
 )
 
 const pharmacyOptions = computed(() =>
-  pharmacies.value.map((pharmacy) => ({
+  visiblePharmacies.value.map((pharmacy) => ({
     code: pharmacy.externalId,
     name: pharmacy.name,
     detail: pharmacy.partnershipApproved ? '승인된 제휴 약국' : '일반 약국',
@@ -186,14 +215,14 @@ onUnmounted(() => {
         </div>
 
         <button
-          v-if="page && !isEnd && page < lastPharmacyPage && !loading && !error"
+          v-if="!full && page && !isEnd && page < lastPharmacyPage && !loading && !error"
           type="button"
           class="btn btn--secondary map-more"
           @click="loadNextPage"
         >
           약국 더 보기
         </button>
-        <RouterLink to="/pharmacies">전체 지도</RouterLink>
+        <RouterLink v-if="!full" to="/pharmacies">전체 지도</RouterLink>
       </div>
     </div>
     <div v-if="provinceError || districtError" class="map-message region-error" role="status">
@@ -202,16 +231,26 @@ onUnmounted(() => {
         지역 목록 다시 시도
       </button>
     </div>
+    <div v-if="full" class="filters">
+      <input
+        v-model="query"
+        type="search"
+        class="input"
+        aria-label="조회한 약국 이름 검색"
+        placeholder="조회한 약국 이름 검색"
+      />
+      <label><input v-model="onlyPartner" type="checkbox" /> 제휴 약국만 보기</label>
+    </div>
     <KakaoMap
       v-if="regionName"
       :key="`${activeRegionCode}:${regionName}`"
       :region-name="regionName"
-      :pharmacies="pharmacies"
+      :pharmacies="visiblePharmacies"
       :selected-pharmacy="selectedPharmacy"
       @select="selectedId = $event"
     >
       <MapDropdown
-        v-if="pharmacies.length"
+        v-if="visiblePharmacies.length"
         id="home-map-pharmacy"
         v-model="selectedId"
         class="map-picker"
@@ -247,11 +286,7 @@ onUnmounted(() => {
         <div class="map-pharmacy-actions">
           <RouterLink
             class="btn btn--secondary"
-            :to="{
-              name: 'pharmacy-detail',
-              params: { id: `kakao-${selectedPharmacy.externalId}` },
-              query: { regionCode: activeRegionCode },
-            }"
+            :to="pharmacyDetailRoute(selectedPharmacy, activeRegionCode)"
             >상세 보기</RouterLink
           >
           <RouterLink
@@ -260,13 +295,6 @@ onUnmounted(() => {
             :to="{
               name: 'pickup',
               params: { pharmacyId: selectedPharmacy.pharmacyId },
-              state: {
-                mapPickup: {
-                  id: selectedPharmacy.pharmacyId,
-                  name: selectedPharmacy.name,
-                  userId,
-                },
-              },
             }"
             >픽업 예약</RouterLink
           >
@@ -290,6 +318,7 @@ onUnmounted(() => {
         선택한 지역에서 조회된 약국이 없어요.
       </p>
 
+      <p v-else-if="page && !visiblePharmacies.length" role="status">조건에 맞는 약국이 없어요.</p>
       <ul v-if="pharmacies.length" class="map-legend" aria-label="약국 마커 범례">
         <li v-for="style in pharmacyMarkerStyles" :key="style.label">
           <img :src="style.image" alt="" width="22" height="24" />
@@ -301,10 +330,29 @@ onUnmounted(() => {
         </li>
       </ul>
     </div>
+    <PharmacyResults
+      v-if="full && pageItems.length"
+      v-model="listPage"
+      :items="pageItems"
+      :region-code="activeRegionCode"
+      :count="visiblePharmacies.length"
+      :page-count="pageCount"
+    />
   </section>
 </template>
 
 <style scoped>
+.filters {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+.filters input[type='search'] {
+  max-width: 320px;
+}
+
 .map-heading {
   display: flex;
   align-items: end;

@@ -153,11 +153,16 @@ POST   /api/users/me/consents
 ### 약국
 
 ```text
-GET    /api/pharmacies?query=&openNow=&pickupAvailable=&lat=&lng=&page=
+GET    /api/pharmacies?regionCode=11560&page=1
+GET    /api/pharmacies/kakao/{externalId}?regionCode=11560
 GET    /api/pharmacies/{pharmacyId}
 POST   /api/pharmacy-partnerships
 GET    /api/pharmacy-partnerships/me
 ```
+
+- 일반 약국 상세 URL은 `/pharmacies/kakao-{externalId}?regionCode=11560`, 승인된 제휴 약국은 `/pharmacies/{pharmacyId}`를 사용한다.
+- 상세 응답의 `openingHours` 키 1~7은 월~일요일, 8은 공휴일이다. 누락된 일정은 정보 없음으로 표시한다.
+- 픽업 화면 진입 시 내부 ID로 다시 조회하고 승인 여부와 응답 ID를 확인한다.
 
 ### 소비자 예약·결제
 

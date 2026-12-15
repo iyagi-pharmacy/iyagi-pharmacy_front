@@ -36,7 +36,6 @@ const submitSearch = () => router.push({ path: '/consult', query: { q: query.val
     <HomePharmacyMap
       v-if="auth.initialized && auth.user"
       :key="`${auth.user.id}:${auth.user.regionCode}`"
-      :user-id="auth.user.id"
       :region-code="auth.user.regionCode"
     />
 
