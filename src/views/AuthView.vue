@@ -40,6 +40,8 @@ const sessionMessage = computed(() =>
   route.query.reason === 'session-expired' ? '로그인이 만료되었습니다. 다시 로그인해주세요.' : '',
 )
 
+const startKakaoLogin = () => window.location.assign('/api/v1/auth/oauth/kakao/start')
+
 const getSafeRedirect = () => {
   const redirect = route.query.redirect
   return typeof redirect === 'string' && redirect.startsWith('/') && !redirect.startsWith('//')
@@ -135,7 +137,7 @@ const submitLogin = async () => {
         <button
           class="social-button social-button--kakao"
           type="button"
-          @click="router.push('/signup?provider=kakao')"
+          @click="startKakaoLogin"
         >
           <img :src="kakaoLogo" alt="" /><span>카카오로 계속하기</span><i aria-hidden="true"></i>
         </button>
