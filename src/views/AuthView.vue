@@ -40,7 +40,8 @@ const sessionMessage = computed(() =>
   route.query.reason === 'session-expired' ? '로그인이 만료되었습니다. 다시 로그인해주세요.' : '',
 )
 
-const startKakaoLogin = () => window.location.assign('/api/v1/auth/oauth/kakao/start')
+const startSocialLogin = (provider: 'kakao' | 'naver' | 'google') =>
+  window.location.assign(`/api/v1/auth/oauth/${provider}/start`)
 
 const getSafeRedirect = () => {
   const redirect = route.query.redirect
@@ -137,21 +138,21 @@ const submitLogin = async () => {
         <button
           class="social-button social-button--kakao"
           type="button"
-          @click="startKakaoLogin"
+          @click="startSocialLogin('kakao')"
         >
           <img :src="kakaoLogo" alt="" /><span>카카오로 계속하기</span><i aria-hidden="true"></i>
         </button>
         <button
           class="social-button social-button--naver"
           type="button"
-          @click="router.push('/signup?provider=naver')"
+          @click="startSocialLogin('naver')"
         >
           <img :src="naverLogo" alt="" /><span>네이버로 계속하기</span><i aria-hidden="true"></i>
         </button>
         <button
           class="social-button social-button--google"
           type="button"
-          @click="router.push('/signup?provider=google')"
+          @click="startSocialLogin('google')"
         >
           <img :src="googleLogo" alt="" /><span>Google로 계속하기</span><i aria-hidden="true"></i>
         </button>
