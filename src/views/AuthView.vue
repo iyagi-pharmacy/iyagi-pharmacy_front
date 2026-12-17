@@ -40,8 +40,12 @@ const sessionMessage = computed(() =>
   route.query.reason === 'session-expired' ? '로그인이 만료되었습니다. 다시 로그인해주세요.' : '',
 )
 
-const startSocialLogin = (provider: 'kakao' | 'naver' | 'google') =>
-  window.location.assign(`/api/v1/auth/oauth/${provider}/start`)
+const startSocialLogin = (provider: 'kakao' | 'naver' | 'google') => {
+  const start = new URL(`/api/v1/auth/oauth/${provider}/start`, window.location.origin)
+  const redirect = getSafeRedirect()
+  if (redirect) start.searchParams.set('redirect', redirect)
+  window.location.assign(start.href)
+}
 
 const getSafeRedirect = () => {
   const redirect = route.query.redirect
