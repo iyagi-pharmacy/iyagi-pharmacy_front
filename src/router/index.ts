@@ -18,6 +18,7 @@ const router = createRouter({
     { path: '/', name: 'home', component: HomeView, meta: { roles: ['CONSUMER'] } },
     { path: '/login', name: 'login', component: () => import('../views/AuthView.vue'), meta: { public: true, guestOnly: true } },
     { path: '/signup', name: 'signup', component: () => import('../views/SignupView.vue'), meta: { public: true, guestOnly: true } },
+    { path: '/signup/social', name: 'social-signup', component: () => import('../views/SignupView.vue'), meta: { public: true, guestOnly: true } },
     { path: '/session-error', name: 'session-error', component: () => import('../views/SessionErrorView.vue'), meta: { public: true } },
     { path: '/pharmacies', name: 'pharmacies', component: () => import('../views/PharmacyMapView.vue') },
     { path: '/pharmacies/:id', name: 'pharmacy-detail', component: () => import('../views/PharmacyDetailView.vue') },

@@ -14,7 +14,12 @@ const { initialized } = storeToRefs(useAuthStore())
   </div>
   <div v-else class="app-shell">
     <AppHeader />
-    <RouterView />
+    <RouterView v-slot="{ Component, route }">
+      <component
+        :is="Component"
+        :key="route.name === 'social-signup' ? 'social-signup' + route.hash : undefined"
+      />
+    </RouterView>
     <MobileNav />
   </div>
 </template>
