@@ -17,6 +17,10 @@ const MAX_PROFILE_IMAGE_SIZE = 5 * 1024 * 1024
 const CONSENT_DOCUMENT_VERSION = '1.0'
 const route = useRoute()
 const router = useRouter()
+// 폼을 열 때 받은 시도만 제출한다. 탭 사이에서 가입 정보를 공유하지 않는다.
+const socialSignup = route.name === 'social-signup'
+const signupAttempt = socialSignup ? route.hash.slice(1) : ''
+
 const step = ref(0)
 const provider = computed(() => (typeof route.query.provider === 'string' ? route.query.provider : ''))
 const form = reactive({ loginId: '', password: '', passwordConfirm: '', email: '', emailVerificationToken: '', fullName: '', nickname: '', age: 20, gender: '' as Gender | '', phone: '', regionCode: '', terms: false, privacy: false, profile: null as File | null })
@@ -334,6 +338,7 @@ const submitSignup = async () => {
     ],
   }
   const headers = new Headers()
+  if (socialSignup) headers.set('X-Signup-Attempt', signupAttempt)
   let body: BodyInit
   if (form.profile) {
     const multipart = new FormData()
@@ -348,7 +353,7 @@ const submitSignup = async () => {
   error.value = ''
   try {
     // 멀티파트는 Content-Type을 직접 지정하지 않아 브라우저가 boundary까지 설정하게 한다.
-    const response = await fetch(SIGNUP_URL, { method: 'POST', headers, body })
+    const response = await fetch(socialSignup ? '/api/auth/social-signup' : SIGNUP_URL, { method: 'POST', headers, body })
     const responseBody = await readResponse(response)
     if (response.status === 201 && responseBody.success === true) { step.value = 4; return }
     error.value = getErrorMessage(response.status, responseBody)
