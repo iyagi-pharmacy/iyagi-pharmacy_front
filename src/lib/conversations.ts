@@ -123,6 +123,7 @@ export async function fetchConversationDetail(
   return (await response.json()) as ConversationDetail
 }
 
+// 상담방에 증상 메시지를 전송한다. 서버는 메시지를 수신하면 비동기적으로 AI 답변을 생성한다.
 export async function sendSymptomMessage(
   conversationId: string,
   text: string,

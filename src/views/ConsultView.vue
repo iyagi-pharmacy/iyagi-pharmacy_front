@@ -1,7 +1,11 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { createSymptomConversation, fetchConversationDetail } from '../lib/conversations'
+import {
+  createSymptomConversation,
+  fetchConversationDetail,
+  sendSymptomMessage,
+} from '../lib/conversations'
 import FilePicker from '../components/FilePicker.vue'
 import { conversations, type ConsultationMessage, type ConsultationType } from '../data/mockData'
 import ConversationList from '../components/ConversationList.vue'
@@ -38,26 +42,24 @@ const detailError = ref('')
 const hasSelectedType = ref(false)
 let pendingCreation: AbortController | undefined
 
+onUnmounted(() => pendingCreation?.abort()) // 화면을 벗어나면 방 생성 도중이라도 취소한다.
+
 // URL 진입·새로고침·뒤로 가기에서는 화면 상태만 복원한다.
 watch(
   () => route.fullPath,
   async (_, __, onCleanup) => {
-    onCleanup(() => {
-      // 방 생성 도중 다른 화면으로 가면 늦게 온 응답이 화면을 바꾸지 않게 한다.
-      pendingCreation?.abort()
-      pendingCreation = undefined
-    })
+    const id = route.query.conversationId
 
+    // 방금 생성한 방의 ID를 주소에 반영한 경우에는 진행 중인 전송을 유지한다.
+    if (route.name === 'consult' && typeof id === 'string' && id === currentId.value) return
+
+    // 다른 방이나 새 상담 화면으로 이동하면 이전 요청을 정리한다.
+    pendingCreation?.abort()
+    pendingCreation = undefined
     creating.value = false
     createError.value = ''
     detailLoading.value = false
     detailError.value = ''
-
-    const id = route.query.conversationId
-
-    // 첫 전송에서 방을 만든 직후에도 URL이 바뀐다.
-    // 그때는 send()가 현재 질문을 표시하므로 화면을 다시 초기화하지 않는다.
-    if (typeof id === 'string' && id === currentId.value) return
 
     // 서버 방만 상세 API로 조회한다. demo-로 시작하는 방은 기존 예시 로직이 처리한다.
     if (typeof id === 'string' && !id.startsWith('demo-')) {
@@ -164,32 +166,54 @@ const send = async () => {
 
   // 입력 검증을 통과한 첫 전송에서만 서버 방을 만든다.
   // 두 번째 전송부터는 이미 받은 currentId를 사용한다.
-  if (mode.value === 'symptom' && !currentId.value) {
+  if (mode.value === 'symptom') {
     const controller = new AbortController()
     pendingCreation = controller
-    creating.value = true
+    creating.value = true // 메시지 접수가 끝날 때까지 중복 전송을 막는다.
     createError.value = ''
 
     try {
-      const id = await createSymptomConversation(controller.signal)
+      // 첫 전송에서만 방을 생성하며, 생성 실패 시 입력창은 그대로 유지한다.
+      if (!currentId.value) {
+        const id = await createSymptomConversation(controller.signal)
+        if (controller.signal.aborted) return
+
+        // 방 ID를 먼저 보관해야 메시지 접수 실패 후 같은 방에서 재시도할 수 있다.
+        currentId.value = id
+        await router.replace({ name: 'consult', query: { conversationId: id } })
+        if (controller.signal.aborted) return
+      }
+
+      // 첫 질문과 후속 질문 모두 서버에 접수한다.
+      const result = await sendSymptomMessage(
+        currentId.value,
+        text,
+        crypto.randomUUID(),
+        controller.signal,
+      )
       if (controller.signal.aborted) return
 
-      currentId.value = id
-      await router.replace({ name: 'consult', query: { conversationId: id } })
+      // 서버가 접수한 질문을 표시한 뒤에만 입력창을 비운다.
+      messages.value.push({ from: 'user', text: result.message.text })
+      input.value = ''
+      await nextTick()
+      chatEnd.value?.scrollIntoView?.({ behavior: 'smooth' })
     } catch (error) {
       if (!controller.signal.aborted) {
         createError.value =
           error instanceof Error && !(error instanceof TypeError)
             ? error.message
-            : '상담방을 만들지 못했어요.'
+            : '질문을 보내지 못했어요. 연결을 확인해 주세요.'
       }
-      return // 아래의 입력창 초기화를 건너뛰어 작성한 질문을 보존한다.
+      // 입력과 이미 생성된 방 ID는 유지한다.
     } finally {
       if (pendingCreation === controller) {
         pendingCreation = undefined
         creating.value = false
       }
     }
+
+    return // 증상 질문이 아래 예시 대화 코드에서 두 번 표시되는 것을 막는다.
   }
 
   // 방 생성에 성공한 뒤 질문을 표시해야 실패 후 재시도해도 중복되지 않는다.
