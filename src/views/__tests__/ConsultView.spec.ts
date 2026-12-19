@@ -36,13 +36,37 @@ function csrfResponse() {
   return Response.json({ data: { token: 'test-token' } })
 }
 
+function acceptedMessageResponse(messageId: number, text: string) {
+  // 서버가 질문을 저장한 뒤 돌려주는 202 응답을 재현한다.
+  return Response.json(
+    {
+      jobId: messageId,
+      message: {
+        messageId,
+        role: 'USER',
+        text,
+        createdAt: '2026-12-19T20:00:00+09:00',
+      },
+    },
+    { status: 202 },
+  )
+}
+
 it('생성 실패 후 입력을 유지하고 재시도에서 받은 ID로 이동한다', async () => {
   const fetchMock = vi
     .fn()
+    // 첫 시도: 방 생성 실패
     .mockResolvedValueOnce(csrfResponse())
     .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    // 재시도: 방 12 생성 성공
     .mockResolvedValueOnce(csrfResponse())
     .mockResolvedValueOnce(Response.json({ conversationId: 12 }, { status: 201 }))
+    // 방 12에 수정한 질문 접수
+    .mockResolvedValueOnce(csrfResponse())
+    .mockResolvedValueOnce(acceptedMessageResponse(1, '수정한 질문'))
+    // 같은 방에 후속 질문 접수
+    .mockResolvedValueOnce(csrfResponse())
+    .mockResolvedValueOnce(acceptedMessageResponse(2, '후속 질문'))
   vi.stubGlobal('fetch', fetchMock)
 
   const { router, view, selectSymptom } = await openConsult('/consult?q=처음질문')
@@ -64,20 +88,26 @@ it('생성 실패 후 입력을 유지하고 재시도에서 받은 ID로 이동
   expect(input.element.value).toBe('')
   expect(view.findAll('.message.user').map((message) => message.text())).toEqual(['수정한 질문'])
 
-  // 후속 질문에서도 처음 받은 상담방 ID를 사용한다.
   await input.setValue('후속 질문')
   await view.get('form').trigger('submit')
-  expect(view.findAll('.message.user')).toHaveLength(2)
-  expect(fetchMock).toHaveBeenCalledTimes(4)
-  expect(fetchMock).toHaveBeenLastCalledWith(
-    '/api/v1/ai/conversations',
-    expect.objectContaining({
-      method: 'POST',
-      credentials: 'include',
-      body: JSON.stringify({ mode: 'SYMPTOM' }),
-      headers: expect.objectContaining({ 'X-XSRF-TOKEN': 'test-token' }),
-    }),
-  )
+  await flushPromises() // 메시지 접수와 말풍선 반영까지 기다린다.
+
+  expect(view.findAll('.message.user').map((message) => message.text())).toEqual([
+    '수정한 질문',
+    '후속 질문',
+  ])
+
+  // CSRF 조회는 빼고, 실제 POST가 어느 방으로 갔는지 순서대로 확인한다.
+  const postUrls = fetchMock.mock.calls
+    .filter(([, options]) => options?.method === 'POST')
+    .map(([url]) => url)
+
+  expect(postUrls).toEqual([
+    '/api/v1/ai/conversations', // 첫 생성 시도 실패
+    '/api/v1/ai/conversations', // 재시도 성공
+    '/api/v1/ai/conversations/12/messages', // 수정한 질문
+    '/api/v1/ai/conversations/12/messages', // 후속 질문
+  ])
 })
 
 it('유형 선택과 빈 입력은 방을 만들지 않고 첫 전송 중에는 중복 생성을 막는다', async () => {

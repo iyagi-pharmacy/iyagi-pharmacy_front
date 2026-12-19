@@ -177,11 +177,19 @@ const send = async () => {
       if (!currentId.value) {
         const id = await createSymptomConversation(controller.signal)
         if (controller.signal.aborted) return
-
-        // 방 ID를 먼저 보관해야 메시지 접수 실패 후 같은 방에서 재시도할 수 있다.
         currentId.value = id
+      }
+
+      // 재시도할 때도 주소가 아직 이전 화면이면 같은 방으로 다시 이동한다.
+      const id = currentId.value
+      if (route.query.conversationId !== id) {
         await router.replace({ name: 'consult', query: { conversationId: id } })
         if (controller.signal.aborted) return
+
+        // 실제로 해당 방에 도착한 뒤에만 아래의 sendSymptomMessage()를 실행한다.
+        if (route.name !== 'consult' || route.query.conversationId !== id) {
+          throw new Error('상담방을 열지 못했어요. 다시 시도해 주세요.')
+        }
       }
 
       // 첫 질문과 후속 질문 모두 서버에 접수한다.
@@ -216,7 +224,7 @@ const send = async () => {
     return // 증상 질문이 아래 예시 대화 코드에서 두 번 표시되는 것을 막는다.
   }
 
-  // 방 생성에 성공한 뒤 질문을 표시해야 실패 후 재시도해도 중복되지 않는다.
+  // 사진·병용 상담은 예시 대화를 화면에 표시하고 로컬 목록에 저장한다.
   messages.value.push({
     from: 'user',
     text:
@@ -231,18 +239,12 @@ const send = async () => {
       text: '사진에서 흰색 정제를 확인했어요. 각인과 모양을 기준으로 식별 후보를 확인해 주세요.',
       card: 'photo',
     })
-  else if (mode.value === 'interaction')
+  else
     messages.value.push({
       from: 'ai',
       text: '입력한 품목을 기준으로 DUR 정보를 확인했어요. 성분 중복과 병용 주의 여부를 약사와 다시 확인해 주세요.',
     })
-  else
-    messages.value.push({
-      from: 'ai',
-      text: '말씀하신 증상에는 아세트아미노펜 계열 일반의약품을 고려할 수 있어요. 공식 정보를 확인하고 증상이 지속되면 의료기관을 방문하세요.',
-      card: 'drug',
-    })
-  if (mode.value !== 'symptom') persistDemo()
+  persistDemo()
   await nextTick()
   chatEnd.value?.scrollIntoView?.({ behavior: 'smooth' })
 }
