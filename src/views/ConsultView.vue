@@ -5,6 +5,8 @@ import { createSymptomConversation } from '../lib/conversations'
 import FilePicker from '../components/FilePicker.vue'
 import { conversations, type ConsultationMessage, type ConsultationType } from '../data/mockData'
 
+import ConversationList from '../components/ConversationList.vue'
+
 const route = useRoute()
 const router = useRouter()
 const greeting = (type: ConsultationType): ConsultationMessage => ({
@@ -156,13 +158,12 @@ const send = async () => {
         병용 확인
       </button>
       <div class="history">
-        <strong>이전 대화</strong
-        ><RouterLink
-          v-for="item in conversations.slice(0, 2)"
-          :key="item.id"
-          :to="`/consult?conversationId=${item.id}`"
-          >{{ item.title }}</RouterLink
-        ><RouterLink to="/consult/history">전체 대화 보기</RouterLink>
+        <strong>이전 대화</strong>
+
+        <!-- 새 방 생성이 끝난 뒤 목록을 조회해야 방금 만든 방도 응답에 포함된다. -->
+        <ConversationList v-if="!creating" :key="currentId" compact />
+
+        <RouterLink to="/consult/history">전체 대화 보기</RouterLink>
       </div>
     </aside>
     <section class="chat-panel">

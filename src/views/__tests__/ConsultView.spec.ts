@@ -12,7 +12,13 @@ async function openConsult(url: string) {
     ],
   })
   await router.push(url)
-  const view = mount(ConsultView, { global: { plugins: [router] } })
+  const view = mount(ConsultView, {
+    global: {
+      plugins: [router],
+      // 상담방 생성 테스트에서는 사이드바를 대체해 목록 GET 요청을 분리한다.
+      stubs: { ConversationList: true },
+    },
+  })
   await flushPromises()
   return { router, view }
 }

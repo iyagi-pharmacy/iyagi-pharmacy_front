@@ -21,3 +21,40 @@ export async function createSymptomConversation(signal: AbortSignal): Promise<st
   }
   return String(conversationId)
 }
+
+export interface ConversationSummary {
+  conversationId: number
+  mode: string
+  updatedAt: string // JSON에서는 날짜가 문자열로 전달된다.
+}
+
+interface ConversationListResponse {
+  items: ConversationSummary[]
+  nextCursor: string | null
+}
+
+// 이전 상담 목록을 조회한다.
+// 서버가 제공하는 페이지네이션을 따른다.
+export async function fetchConversations(
+  signal: AbortSignal,
+  cursor?: string,
+): Promise<ConversationListResponse> {
+  const url = new URL('/api/v1/ai/conversations', window.location.origin)
+
+  // 첫 조회에서는 cursor를 생략하고, 다음 페이지부터 서버가 준 값을 보낸다.
+  if (cursor) url.searchParams.set('cursor', cursor)
+
+  const response = await fetch(url, {
+    credentials: 'include', // 서버가 로그인 세션으로 내 상담 목록을 식별한다.
+    signal, // 화면을 떠나면 호출한 쪽에서 조회를 취소할 수 있다.
+  })
+
+  if (response.status === 401) throw new Error('로그인 후 이전 상담을 확인해 주세요.')
+  if (!response.ok) throw new Error('이전 상담 목록을 불러오지 못했어요.')
+
+  // 빈 items도 정상 응답이다. 화면에서 ‘이전 대화가 없어요’를 표시할 때 사용한다.
+  const data = (await response.json()) as ConversationListResponse
+  console.log('이전 상담 목록 응답', data) // 브라우저 콘솔에서 items와 nextCursor를 확인합니다.
+
+  return data
+}
