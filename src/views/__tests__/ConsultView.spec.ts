@@ -1,7 +1,31 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { createMemoryHistory, createRouter } from 'vue-router'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import ConsultView from '../ConsultView.vue'
+
+class TestEventSource extends EventTarget {
+  static connections: TestEventSource[] = []
+  close = vi.fn()
+
+  constructor(readonly url: string) {
+    super()
+    TestEventSource.connections.push(this)
+  }
+}
+
+beforeEach(() => {
+  TestEventSource.connections = []
+  vi.stubGlobal('EventSource', TestEventSource)
+})
+
+function historyResponse(id: number, entries: [string, string][]) {
+  return Response.json({
+    conversationId: id,
+    mode: 'SYMPTOM',
+    messages: entries.map(([role, text], index) => ({ messageId: index + 1, role, text })),
+    results: [],
+  })
+}
 
 async function openConsult(url: string) {
   const router = createRouter({
@@ -64,9 +88,16 @@ it('생성 실패 후 입력을 유지하고 재시도에서 받은 ID로 이동
     // 방 12에 수정한 질문 접수
     .mockResolvedValueOnce(csrfResponse())
     .mockResolvedValueOnce(acceptedMessageResponse(1, '수정한 질문'))
+    .mockResolvedValueOnce(historyResponse(12, [['USER', '수정한 질문']]))
     // 같은 방에 후속 질문 접수
     .mockResolvedValueOnce(csrfResponse())
     .mockResolvedValueOnce(acceptedMessageResponse(2, '후속 질문'))
+    .mockResolvedValueOnce(
+      historyResponse(12, [
+        ['USER', '수정한 질문'],
+        ['USER', '후속 질문'],
+      ]),
+    )
   vi.stubGlobal('fetch', fetchMock)
 
   const { router, view, selectSymptom } = await openConsult('/consult?q=처음질문')
@@ -163,3 +194,53 @@ it.each(['/consult?mode=photo', '/consult?mode=interaction'])(
     expect(fetchMock).not.toHaveBeenCalled()
   },
 )
+
+it('연결 또는 답변 완료 시 서버 이력을 갱신하고 중복 말풍선을 만들지 않는다', async () => {
+  const history: [string, string][] = [['USER', '첫 질문']]
+  const fetchMock = vi.fn(() => Promise.resolve(historyResponse(12, history)))
+  vi.stubGlobal('fetch', fetchMock)
+  const { view } = await openConsult('/consult?conversationId=12')
+  const stream = TestEventSource.connections[0]!
+  expect(stream.url).toBe('/api/v1/ai/conversations/12/events')
+
+  // 연결 직전에 저장되어 완료 이벤트를 놓친 답변도 표시한다.
+  history.push(['ASSISTANT', '첫 답변'])
+  stream.dispatchEvent(new Event('open'))
+  await flushPromises()
+  expect(view.get('.message.ai').text()).toBe('첫 답변')
+
+  history.push(['USER', '후속 질문'], ['ASSISTANT', '다음 답변'])
+  stream.dispatchEvent(new Event('done'))
+  await flushPromises()
+  stream.dispatchEvent(new Event('done'))
+  await flushPromises()
+  expect(view.findAll('.message').map((item) => item.text())).toEqual(
+    history.map(([, text]) => text),
+  )
+})
+
+it('방을 이동하면 이전 구독과 진행 중인 답변 조회를 정리한다', async () => {
+  let finishRefresh!: (response: Response) => void
+  const fetchMock = vi
+    .fn()
+    .mockResolvedValueOnce(historyResponse(12, []))
+    .mockReturnValueOnce(
+      new Promise<Response>((resolve) => {
+        finishRefresh = resolve
+      }),
+    )
+    .mockResolvedValueOnce(historyResponse(13, [['USER', '다른 방 질문']]))
+  vi.stubGlobal('fetch', fetchMock)
+  const { router, view } = await openConsult('/consult?conversationId=12')
+  const stream = TestEventSource.connections[0]!
+  stream.dispatchEvent(new Event('done'))
+  const signal = fetchMock.mock.calls[1]![1].signal
+  await router.push('/consult?conversationId=13')
+  await flushPromises()
+  expect(stream.close).toHaveBeenCalledOnce()
+  expect(signal.aborted).toBe(true)
+
+  finishRefresh(historyResponse(12, [['ASSISTANT', '이전 방 답변']]))
+  await flushPromises()
+  expect(view.findAll('.message').map((item) => item.text())).toEqual(['다른 방 질문'])
+})

@@ -23,7 +23,9 @@ const greeting = (type: ConsultationType): ConsultationMessage => ({
 })
 const mode = ref<ConsultationType>('symptom')
 const currentId = ref('')
-const messages = ref<ConsultationMessage[]>([])
+type ChatMessage = ConsultationMessage & { messageId?: number }
+
+const messages = ref<ChatMessage[]>([])
 const input = ref(typeof route.query.q === 'string' ? route.query.q : '')
 const selectedPhoto = ref<File | null>(null)
 const chatEnd = ref<HTMLElement | null>(null)
@@ -41,6 +43,63 @@ const detailLoading = ref(false)
 const detailError = ref('')
 const hasSelectedType = ref(false)
 let pendingCreation: AbortController | undefined
+
+type ConversationDetail = Awaited<ReturnType<typeof fetchConversationDetail>>
+
+function displayHistory(detail: ConversationDetail) {
+  messages.value = detail.messages.map((message) => ({
+    messageId: message.messageId,
+    from: message.role === 'USER' ? 'user' : 'ai',
+    text: message.text,
+  }))
+}
+
+const replyNotice = ref('')
+let refreshCurrentRoom: (() => Promise<void>) | undefined
+
+watch(currentId, (id, _, onCleanup) => {
+  replyNotice.value = ''
+  if (!id || id.startsWith('demo-')) return
+
+  const stream = new EventSource(`/api/v1/ai/conversations/${encodeURIComponent(id)}/events`, {
+    withCredentials: true,
+  })
+  let pendingRefresh: AbortController | undefined
+
+  async function refresh() {
+    if (currentId.value !== id) return
+    pendingRefresh?.abort()
+    const controller = new AbortController()
+    pendingRefresh = controller
+    try {
+      const detail = await fetchConversationDetail(id, controller.signal)
+      if (controller.signal.aborted || currentId.value !== id) return
+      displayHistory(detail)
+      replyNotice.value = ''
+      await nextTick()
+      chatEnd.value?.scrollIntoView?.({ behavior: 'smooth' })
+    } catch {
+      if (!controller.signal.aborted && currentId.value === id) {
+        replyNotice.value = '대화를 갱신하지 못했어요.'
+      }
+    }
+  }
+
+  // 연결 전이나 재연결 도중에 완료된 답변도 최신 이력에서 복원한다.
+  refreshCurrentRoom = refresh
+  stream.addEventListener('open', refresh)
+  stream.addEventListener('done', refresh)
+  stream.addEventListener('error', (event) => {
+    if (currentId.value !== id) return
+    replyNotice.value =
+      event instanceof MessageEvent ? '답변 생성에 실패했어요.' : '실시간 연결이 끊겼어요.'
+  })
+  onCleanup(() => {
+    stream.close()
+    pendingRefresh?.abort()
+    refreshCurrentRoom = undefined
+  })
+})
 
 onUnmounted(() => pendingCreation?.abort()) // 화면을 벗어나면 방 생성 도중이라도 취소한다.
 
@@ -82,11 +141,7 @@ watch(
         mode.value = 'symptom' // 현재 서버에서 생성 가능한 유형은 SYMPTOM이다.
         hasSelectedType.value = true
 
-        // 서버가 저장 순서대로 반환한다. 화면의 말풍선 역할만 변환한다.
-        messages.value = detail.messages.map((message) => ({
-          from: message.role === 'USER' ? 'user' : 'ai',
-          text: message.text,
-        }))
+        displayHistory(detail)
       } catch (error) {
         if (!controller.signal.aborted) {
           detailError.value =
@@ -101,8 +156,6 @@ watch(
 
       return
     }
-
-    // 이 아래는 기존 const existing = conversations.find(...)부터 그대로 유지
 
     const existing = conversations.find((item) => item.id === id)
     const requestedMode = route.query.mode
@@ -202,8 +255,12 @@ const send = async () => {
       if (controller.signal.aborted) return
 
       // 서버가 접수한 질문을 표시한 뒤에만 입력창을 비운다.
-      messages.value.push({ from: 'user', text: result.message.text })
+      const accepted = result.message
+      if (!messages.value.some((item) => item.messageId === accepted.messageId)) {
+        messages.value.push({ messageId: accepted.messageId, from: 'user', text: accepted.text })
+      }
       input.value = ''
+      void refreshCurrentRoom?.()
       await nextTick()
       chatEnd.value?.scrollIntoView?.({ behavior: 'smooth' })
     } catch (error) {
@@ -321,6 +378,10 @@ const send = async () => {
 
         <p v-else-if="currentId && messages.length === 0">아직 저장된 메시지가 없어요.</p>
         <p v-if="creating" role="status">상담방을 만들고 있어요.</p>
+        <div v-if="replyNotice" role="status">
+          {{ replyNotice }}
+          <button type="button" @click="refreshCurrentRoom?.()">대화 다시 불러오기</button>
+        </div>
         <div v-if="createError" role="alert">
           {{ createError }}
           <!-- 생성에 실패하면 입력창에 남은 질문으로 다시 시도한다. -->
