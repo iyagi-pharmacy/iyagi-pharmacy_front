@@ -1,8 +1,23 @@
+// crsf 토큰을 가져오는 함수
+async function fetchCsrfToken(signal: AbortSignal): Promise<string> {
+  const response = await fetch('/api/auth/csrf', {
+    credentials: 'include',
+    signal,
+  })
+
+  if (!response.ok) throw new Error('보안 정보를 가져오지 못했어요.')
+
+  const token = (await response.json()).data?.token
+  if (typeof token !== 'string' || !token) {
+    throw new Error('보안 정보를 확인할 수 없어요.')
+  }
+
+  return token
+}
+
 export async function createSymptomConversation(signal: AbortSignal): Promise<string> {
   // 세션 쿠키와 함께 발급받은 CSRF 토큰을 상태 변경 요청에 전달한다.
-  const csrf = await fetch('/api/auth/csrf', { credentials: 'include', signal })
-  if (!csrf.ok) throw new Error('보안 정보를 가져오지 못했어요.')
-  const token = (await csrf.json()).data?.token
+  const token = await fetchCsrfToken(signal)
   if (typeof token !== 'string' || !token) throw new Error('보안 정보를 확인할 수 없어요.')
 
   const response = await fetch('/api/v1/ai/conversations', {
@@ -77,6 +92,16 @@ interface ConversationDetail extends ConversationSummary {
   }[]
 }
 
+interface AcceptedMessageResponse {
+  jobId: number
+  message: {
+    messageId: number
+    role: 'USER'
+    text: string
+    createdAt: string
+  }
+}
+
 // 상담방의 상세 내용을 조회
 export async function fetchConversationDetail(
   id: string,
@@ -96,4 +121,39 @@ export async function fetchConversationDetail(
   if (!response.ok) throw new Error('상담 내용을 불러오지 못했어요.')
 
   return (await response.json()) as ConversationDetail
+}
+
+export async function sendSymptomMessage(
+  conversationId: string,
+  text: string,
+  clientMessageId: string, // 클라이언트에서 생성한 메시지 ID
+  signal: AbortSignal, // 요청 취소를 위한 AbortSignal
+): Promise<AcceptedMessageResponse> {
+  const token = await fetchCsrfToken(signal)
+
+  // 첫 질문과 후속 질문 모두 현재 상담방 ID로 전송한다.
+  const response = await fetch(
+    `/api/v1/ai/conversations/${encodeURIComponent(conversationId)}/messages`,
+    {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-XSRF-TOKEN': token,
+      },
+      body: JSON.stringify({
+        mode: 'SYMPTOM',
+        text,
+        clientMessageId,
+      }),
+      signal,
+    },
+  )
+
+  if (response.status === 401) throw new Error('로그인 후 질문을 보내 주세요.')
+  if (response.status === 403) throw new Error('질문을 보낼 권한이 없어요.')
+  if (response.status === 404) throw new Error('상담이 없거나 접근할 수 없어요.')
+  if (!response.ok) throw new Error('질문을 보내지 못했어요.')
+
+  return (await response.json()) as AcceptedMessageResponse
 }
