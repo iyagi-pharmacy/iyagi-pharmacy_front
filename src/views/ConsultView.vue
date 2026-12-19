@@ -4,7 +4,6 @@ import { useRoute, useRouter } from 'vue-router'
 import { createSymptomConversation } from '../lib/conversations'
 import FilePicker from '../components/FilePicker.vue'
 import { conversations, type ConsultationMessage, type ConsultationType } from '../data/mockData'
-
 import ConversationList from '../components/ConversationList.vue'
 
 const route = useRoute()
@@ -34,57 +33,53 @@ const title = computed(() =>
 
 const creating = ref(false)
 const createError = ref('')
-const retry = ref(0)
+const hasSelectedType = ref(false)
+let pendingCreation: AbortController | undefined
 
+// URL 진입·새로고침·뒤로 가기에서는 화면 상태만 복원한다.
 watch(
-  () => [route.fullPath, retry.value] as const,
-  async (_, previous, onCleanup) => {
-    if (route.path !== '/consult') return
-    const id = route.query.conversationId
+  () => route.fullPath,
+  (_, __, onCleanup) => {
+    onCleanup(() => {
+      // 방 생성 도중 다른 화면으로 가면 늦게 온 응답이 화면을 바꾸지 않게 한다.
+      pendingCreation?.abort()
+      pendingCreation = undefined
+    })
 
-    // 생성 직후에는 URL만 바뀐다. 사용자가 입력 중인 질문은 그대로 유지한다.
-    if (typeof id === 'string' && id === currentId.value) return
     creating.value = false
     createError.value = ''
-    if (!previous || previous[0] !== route.fullPath) {
-      const existing = conversations.find((item) => item.id === id)
-      const requestedMode = route.query.mode
-      mode.value =
-        existing?.type ??
-        (requestedMode === 'photo' || requestedMode === 'interaction' ? requestedMode : 'symptom')
-      currentId.value = typeof id === 'string' ? id : ''
-      messages.value = existing?.messages ?? [greeting(mode.value)]
-      input.value = typeof route.query.q === 'string' ? route.query.q : ''
-      selectedPhoto.value = null
-    }
-    // ID가 있는 주소는 기존 방 진입이다. 새로고침해도 생성 요청을 보내지 않는다.
-    if (id !== undefined || mode.value !== 'symptom') return
 
-    const controller = new AbortController()
-    onCleanup(() => controller.abort())
-    creating.value = true
-    try {
-      const conversationId = await createSymptomConversation(controller.signal)
-      if (controller.signal.aborted) return
-      currentId.value = conversationId
-      creating.value = false
-      await router.replace({ path: '/consult', query: { conversationId } })
-    } catch (error) {
-      if (!controller.signal.aborted) {
-        creating.value = false
-        createError.value =
-          error instanceof Error && !(error instanceof TypeError)
-            ? error.message
-            : '상담방을 만들지 못했어요.'
-      }
-    }
+    const id = route.query.conversationId
+    if (typeof id === 'string' && id === currentId.value) return
+
+    const existing = conversations.find((item) => item.id === id)
+    const requestedMode = route.query.mode
+    mode.value =
+      existing?.type ??
+      (requestedMode === 'photo' || requestedMode === 'interaction' ? requestedMode : 'symptom')
+
+    currentId.value = typeof id === 'string' ? id : ''
+    // 상담 유형 선택은 새 상담의 초안을 여는 동작이다. 방 생성 API 호출은 send()에서 한다.
+    hasSelectedType.value =
+      !!currentId.value ||
+      requestedMode === 'symptom' ||
+      requestedMode === 'photo' ||
+      requestedMode === 'interaction'
+
+    messages.value = existing?.messages ?? (hasSelectedType.value ? [greeting(mode.value)] : [])
+    input.value = typeof route.query.q === 'string' ? route.query.q : ''
+    selectedPhoto.value = null
   },
   { immediate: true },
 )
 
-const selectMode = (type: ConsultationType) => {
-  if (creating.value && type === mode.value) return
-  return router.replace({ path: '/consult', query: { mode: type } })
+// 상담 유형 선택은 새 상담의 초안을 여는 동작이다.
+async function selectMode(type: ConsultationType) {
+  if (creating.value) return
+
+  // 유형 선택은 새 상담의 초안을 여는 동작이다. 여기서는 API를 호출하지 않는다.
+  const q = input.value.trim() || undefined
+  await router.replace({ name: 'consult', query: { mode: type, q } })
 }
 
 // 사진·병용 상담은 서버 생성 API에서 지원할 때까지 기존 예시 대화로 유지한다.
@@ -109,11 +104,45 @@ const openPhotoPicker = async () => {
   await nextTick()
   document.getElementById('consult-photo')?.click()
 }
+
 const send = async () => {
-  if (creating.value || createError.value) return
+  if (creating.value || !hasSelectedType.value) return
+
   const text = input.value.trim()
   if (mode.value === 'photo' && !selectedPhoto.value) return
   if (mode.value !== 'photo' && !text) return
+
+  // 입력 검증을 통과한 첫 전송에서만 서버 방을 만든다.
+  // 두 번째 전송부터는 이미 받은 currentId를 사용한다.
+  if (mode.value === 'symptom' && !currentId.value) {
+    const controller = new AbortController()
+    pendingCreation = controller
+    creating.value = true
+    createError.value = ''
+
+    try {
+      const id = await createSymptomConversation(controller.signal)
+      if (controller.signal.aborted) return
+
+      currentId.value = id
+      await router.replace({ name: 'consult', query: { conversationId: id } })
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        createError.value =
+          error instanceof Error && !(error instanceof TypeError)
+            ? error.message
+            : '상담방을 만들지 못했어요.'
+      }
+      return // 아래의 입력창 초기화를 건너뛰어 작성한 질문을 보존한다.
+    } finally {
+      if (pendingCreation === controller) {
+        pendingCreation = undefined
+        creating.value = false
+      }
+    }
+  }
+
+  // 방 생성에 성공한 뒤 질문을 표시해야 실패 후 재시도해도 중복되지 않는다.
   messages.value.push({
     from: 'user',
     text:
@@ -141,7 +170,7 @@ const send = async () => {
     })
   if (mode.value !== 'symptom') persistDemo()
   await nextTick()
-  chatEnd.value?.scrollIntoView({ behavior: 'smooth' })
+  chatEnd.value?.scrollIntoView?.({ behavior: 'smooth' })
 }
 </script>
 
@@ -150,11 +179,20 @@ const send = async () => {
     <aside class="consult-sidebar">
       <p class="eyebrow">AI 약 상담</p>
       <h1>상담 유형</h1>
-      <button :class="{ active: mode === 'symptom' }" @click="selectMode('symptom')">
+      <button
+        :class="{ active: hasSelectedType && mode === 'symptom' }"
+        @click="selectMode('symptom')"
+      >
         증상 상담</button
-      ><button :class="{ active: mode === 'photo' }" @click="selectMode('photo')">
+      ><button
+        :class="{ active: hasSelectedType && mode === 'photo' }"
+        @click="selectMode('photo')"
+      >
         사진으로 약 찾기</button
-      ><button :class="{ active: mode === 'interaction' }" @click="selectMode('interaction')">
+      ><button
+        :class="{ active: hasSelectedType && mode === 'interaction' }"
+        @click="selectMode('interaction')"
+      >
         병용 확인
       </button>
       <div class="history">
@@ -168,25 +206,36 @@ const send = async () => {
     </aside>
     <section class="chat-panel">
       <nav class="mobile-consult-tools" aria-label="상담 유형">
-        <button :class="{ active: mode === 'symptom' }" @click="selectMode('symptom')">증상</button
-        ><button :class="{ active: mode === 'photo' }" @click="selectMode('photo')">
+        <button
+          :class="{ active: hasSelectedType && mode === 'symptom' }"
+          @click="selectMode('symptom')"
+        >
+          증상</button
+        ><button
+          :class="{ active: hasSelectedType && mode === 'photo' }"
+          @click="selectMode('photo')"
+        >
           사진 식별</button
-        ><button :class="{ active: mode === 'interaction' }" @click="selectMode('interaction')">
+        ><button
+          :class="{ active: hasSelectedType && mode === 'interaction' }"
+          @click="selectMode('interaction')"
+        >
           병용 확인</button
         ><RouterLink to="/consult/history">이전 대화</RouterLink>
       </nav>
       <header>
         <div>
-          <p class="eyebrow">대화가 이어서 저장돼요</p>
-          <h2>{{ title }}</h2>
+          <p v-if="hasSelectedType" class="eyebrow">대화가 이어서 저장돼요</p>
+          <h2>{{ hasSelectedType ? title : '상담 유형을 선택해 주세요' }}</h2>
         </div>
-        <span class="online">AI 상담 중</span>
+        <span v-if="hasSelectedType" class="online">AI 상담 중</span>
       </header>
       <div class="messages" aria-live="polite">
         <p v-if="creating" role="status">상담방을 만들고 있어요.</p>
         <div v-if="createError" role="alert">
           {{ createError }}
-          <button type="button" @click="retry++">다시 시도</button>
+          <!-- 생성에 실패하면 입력창에 남은 질문으로 다시 시도한다. -->
+          <button type="button" @click="send">다시 시도</button>
         </div>
         <div v-if="mode === 'photo'" class="photo-request">
           <strong>약 사진을 올려주세요</strong>
@@ -228,12 +277,13 @@ const send = async () => {
         </article>
         <div ref="chatEnd"></div>
       </div>
-      <form class="chat-input" @submit.prevent="send">
+      <form v-if="hasSelectedType" class="chat-input" @submit.prevent="send">
         <button type="button" aria-label="사진 첨부" @click="openPhotoPicker">사진</button
         ><label class="sr-only" for="consult-message">상담 메시지</label
         ><input
           id="consult-message"
           v-model="input"
+          :readonly="creating"
           :placeholder="
             mode === 'interaction'
               ? '두 의약품 이름을 입력하세요'
@@ -241,7 +291,7 @@ const send = async () => {
                 ? '사진과 함께 질문을 추가할 수 있어요'
                 : '증상이나 약 이름을 입력하세요'
           "
-        /><button class="send" type="submit" :disabled="creating || !!createError">전송</button>
+        /><button class="send" type="submit" :disabled="creating">전송</button>
       </form>
     </section>
   </main>
