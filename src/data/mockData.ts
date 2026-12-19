@@ -34,9 +34,9 @@ export const reminders: Reminder[] = [
 ]
 
 export const conversations = reactive<Conversation[]>([
-  { id: '1', type: 'symptom', title: '두통과 미열 상담', date: '오늘 오후 2:10', messages: [{ from: 'ai', text: '어떤 증상이 가장 불편한가요?' }, { from: 'user', text: '오후부터 두통과 미열이 있어요.' }, { from: 'ai', text: '아세트아미노펜 계열 일반의약품을 고려할 수 있어요.', card: 'drug' }] },
-  { id: '2', type: 'interaction', title: '타이레놀과 감기약', date: '12월 8일', messages: [{ from: 'ai', text: '함께 복용하려는 두 의약품의 정확한 제품명을 알려주세요.' }, { from: 'user', text: '타이레놀정 500mg과 판콜에이내복액이에요.' }, { from: 'ai', text: '두 제품 모두 아세트아미노펜을 포함할 수 있어 중복 복용을 피해야 합니다.' }] },
-  { id: '3', type: 'photo', title: '흰색 원형 알약 확인', date: '12월 5일', messages: [{ from: 'ai', text: '약 사진을 올려주세요.' }, { from: 'user', text: '흰색_원형_알약.jpg 사진을 첨부했어요.' }, { from: 'ai', text: '사진에서 흰색 원형 정제를 확인했어요. 식별 후보를 확인해 주세요.', card: 'photo' }] },
+  { id: 'demo-1', type: 'symptom', title: '두통과 미열 상담', date: '오늘 오후 2:10', messages: [{ from: 'ai', text: '어떤 증상이 가장 불편한가요?' }, { from: 'user', text: '오후부터 두통과 미열이 있어요.' }, { from: 'ai', text: '아세트아미노펜 계열 일반의약품을 고려할 수 있어요.', card: 'drug' }] },
+  { id: 'demo-2', type: 'interaction', title: '타이레놀과 감기약', date: '12월 8일', messages: [{ from: 'ai', text: '함께 복용하려는 두 의약품의 정확한 제품명을 알려주세요.' }, { from: 'user', text: '타이레놀정 500mg과 판콜에이내복액이에요.' }, { from: 'ai', text: '두 제품 모두 아세트아미노펜을 포함할 수 있어 중복 복용을 피해야 합니다.' }] },
+  { id: 'demo-3', type: 'photo', title: '흰색 원형 알약 확인', date: '12월 5일', messages: [{ from: 'ai', text: '약 사진을 올려주세요.' }, { from: 'user', text: '흰색_원형_알약.jpg 사진을 첨부했어요.' }, { from: 'ai', text: '사진에서 흰색 원형 정제를 확인했어요. 식별 후보를 확인해 주세요.', card: 'photo' }] },
 ])
 
 export const chatMessages = reactive<Record<string, { mine: boolean; text: string }[]>>({
