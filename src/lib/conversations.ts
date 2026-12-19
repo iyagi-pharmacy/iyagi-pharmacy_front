@@ -58,3 +58,42 @@ export async function fetchConversations(
 
   return data
 }
+
+// 상담방의 상세 조회 함수
+interface ConversationDetail extends ConversationSummary {
+  messages: {
+    messageId: number
+    role: 'USER' | 'ASSISTANT'
+    text: string
+    createdAt: string
+    attachments: { fileName: string }[]
+  }[]
+  results: {
+    messageId: number
+    title: string
+    description: string
+    sourceName: string
+    sourceUrl: string
+  }[]
+}
+
+// 상담방의 상세 내용을 조회
+export async function fetchConversationDetail(
+  id: string,
+  signal: AbortSignal,
+): Promise<ConversationDetail> {
+  const response = await fetch(`/api/v1/ai/conversations/${encodeURIComponent(id)}`, {
+    credentials: 'include',
+    signal,
+  })
+
+  // 서버가 로그인 세션으로 내 상담방 접근 권한을 확인한다.
+  if (response.status === 401) throw new Error('로그인 후 상담을 확인해 주세요.')
+  if (response.status === 403) throw new Error('이 상담에 접근할 권한이 없어요.')
+
+  // 백엔드는 다른 소비자의 방과 존재하지 않는 방 모두에 404를 반환한다.
+  if (response.status === 404) throw new Error('상담이 없거나 접근할 수 없어요.')
+  if (!response.ok) throw new Error('상담 내용을 불러오지 못했어요.')
+
+  return (await response.json()) as ConversationDetail
+}

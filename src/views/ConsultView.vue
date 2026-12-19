@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { createSymptomConversation } from '../lib/conversations'
+import { createSymptomConversation, fetchConversationDetail } from '../lib/conversations'
 import FilePicker from '../components/FilePicker.vue'
 import { conversations, type ConsultationMessage, type ConsultationType } from '../data/mockData'
 import ConversationList from '../components/ConversationList.vue'
@@ -33,13 +33,15 @@ const title = computed(() =>
 
 const creating = ref(false)
 const createError = ref('')
+const detailLoading = ref(false)
+const detailError = ref('')
 const hasSelectedType = ref(false)
 let pendingCreation: AbortController | undefined
 
 // URL 진입·새로고침·뒤로 가기에서는 화면 상태만 복원한다.
 watch(
   () => route.fullPath,
-  (_, __, onCleanup) => {
+  async (_, __, onCleanup) => {
     onCleanup(() => {
       // 방 생성 도중 다른 화면으로 가면 늦게 온 응답이 화면을 바꾸지 않게 한다.
       pendingCreation?.abort()
@@ -48,9 +50,57 @@ watch(
 
     creating.value = false
     createError.value = ''
+    detailLoading.value = false
+    detailError.value = ''
 
     const id = route.query.conversationId
+
+    // 첫 전송에서 방을 만든 직후에도 URL이 바뀐다.
+    // 그때는 send()가 현재 질문을 표시하므로 화면을 다시 초기화하지 않는다.
     if (typeof id === 'string' && id === currentId.value) return
+
+    // 서버 방만 상세 API로 조회한다. demo-로 시작하는 방은 기존 예시 로직이 처리한다.
+    if (typeof id === 'string' && !id.startsWith('demo-')) {
+      const controller = new AbortController()
+      onCleanup(() => controller.abort())
+
+      // 이전 방의 메시지나 입력이 다음 방에 잠깐 보이지 않게 한다.
+      currentId.value = ''
+      hasSelectedType.value = false
+      messages.value = []
+      input.value = ''
+      selectedPhoto.value = null
+      detailLoading.value = true
+
+      try {
+        const detail = await fetchConversationDetail(id, controller.signal)
+        if (controller.signal.aborted) return
+
+        currentId.value = String(detail.conversationId)
+        mode.value = 'symptom' // 현재 서버에서 생성 가능한 유형은 SYMPTOM이다.
+        hasSelectedType.value = true
+
+        // 서버가 저장 순서대로 반환한다. 화면의 말풍선 역할만 변환한다.
+        messages.value = detail.messages.map((message) => ({
+          from: message.role === 'USER' ? 'user' : 'ai',
+          text: message.text,
+        }))
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          detailError.value =
+            error instanceof Error && !(error instanceof TypeError)
+              ? error.message
+              : '상담 내용을 불러오지 못했어요.'
+        }
+      } finally {
+        // A방 조회 중 B방을 열었을 때 A방의 완료 처리가 B방 상태를 바꾸지 않게 한다.
+        if (!controller.signal.aborted) detailLoading.value = false
+      }
+
+      return
+    }
+
+    // 이 아래는 기존 const existing = conversations.find(...)부터 그대로 유지
 
     const existing = conversations.find((item) => item.id === id)
     const requestedMode = route.query.mode
@@ -226,11 +276,24 @@ const send = async () => {
       <header>
         <div>
           <p v-if="hasSelectedType" class="eyebrow">대화가 이어서 저장돼요</p>
-          <h2>{{ hasSelectedType ? title : '상담 유형을 선택해 주세요' }}</h2>
+          <h2 v-if="detailLoading || detailError">이전 상담</h2>
+          <h2 v-else>{{ hasSelectedType ? title : '상담 유형을 선택해 주세요' }}</h2>
         </div>
         <span v-if="hasSelectedType" class="online">AI 상담 중</span>
       </header>
       <div class="messages" aria-live="polite">
+        <p v-if="detailLoading" role="status">상담 내용을 불러오는 중이에요.</p>
+
+        <div v-else-if="detailError" class="detail-error">
+          <!-- 서버 응답에 맞는 안내 문구를 표시하고, 바로 아래에 복귀 동작을 둔다. -->
+          <p role="alert">{{ detailError }}</p>
+          <RouterLink class="btn" :to="{ name: 'consult-history' }">
+            <span aria-hidden="true">←</span>
+            이전 대화로 돌아가기
+          </RouterLink>
+        </div>
+
+        <p v-else-if="currentId && messages.length === 0">아직 저장된 메시지가 없어요.</p>
         <p v-if="creating" role="status">상담방을 만들고 있어요.</p>
         <div v-if="createError" role="alert">
           {{ createError }}
@@ -477,6 +540,29 @@ const send = async () => {
   border-color: var(--brand);
   background: var(--brand);
   color: white;
+}
+.detail-error {
+  /* .messages는 세로 flex 영역이므로 남는 공간 안에서 가운데 정렬한다. */
+  margin: auto;
+  display: grid;
+  justify-items: center;
+  gap: 18px;
+  padding: 24px 12px;
+  text-align: center;
+}
+.detail-error p {
+  margin: 0;
+  color: var(--text);
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.5;
+  word-break: keep-all;
+}
+.detail-error .btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
 }
 .sr-only {
   position: absolute;
