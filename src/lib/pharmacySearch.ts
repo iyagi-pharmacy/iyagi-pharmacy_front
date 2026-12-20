@@ -11,17 +11,31 @@ export interface MapPharmacy {
   externalId: string
   pharmacyId: number | null
   name: string
+  address?: string | null
+  phone?: string | null
   latitude: number
   longitude: number
   partnershipApproved: boolean
   todayOpeningHours: { opensAt: string; closesAt: string } | null
   openingStatus: 'OPEN' | 'CLOSED' | 'UNKNOWN'
+  openingHours?: Record<number, { opensAt: string; closesAt: string } | null> | null
 }
 
 export const openingStatusLabels = {
   OPEN: '영업 중',
   CLOSED: '영업 종료',
   UNKNOWN: '영업 상태 미확인',
+}
+
+type OpeningStatusSource = Pick<MapPharmacy, 'openingStatus' | 'todayOpeningHours' | 'partnershipApproved' | 'openingHours'>
+
+export function getEffectiveOpeningStatus(pharmacy: OpeningStatusSource): MapPharmacy['openingStatus'] {
+  if (pharmacy.openingStatus !== 'UNKNOWN' || pharmacy.todayOpeningHours) return pharmacy.openingStatus
+  if (pharmacy.partnershipApproved && !Object.prototype.hasOwnProperty.call(pharmacy, 'openingHours')) return 'CLOSED'
+  if (!pharmacy.openingHours) return 'UNKNOWN'
+  const day = new Date().getDay()
+  const weekdayKey = day === 0 ? 7 : day
+  return pharmacy.openingHours[weekdayKey] ? 'UNKNOWN' : 'CLOSED'
 }
 
 export const pharmacyMarkerStyles = {
@@ -52,8 +66,9 @@ export const pharmacyMarkerStyles = {
 }
 
 export function getPharmacyMarkerStyle(pharmacy: MapPharmacy) {
-  if (pharmacy.openingStatus === 'CLOSED') return pharmacyMarkerStyles.closed
-  if (pharmacy.openingStatus === 'UNKNOWN') return pharmacyMarkerStyles.unknown
+  const openingStatus = getEffectiveOpeningStatus(pharmacy)
+  if (openingStatus === 'CLOSED') return pharmacyMarkerStyles.closed
+  if (openingStatus === 'UNKNOWN') return pharmacyMarkerStyles.unknown
 
   const hours = pharmacy.todayOpeningHours
   if (hours && (hours.closesAt > '18:00' || hours.closesAt < hours.opensAt)) {
@@ -85,6 +100,12 @@ export interface PharmacyDetail extends Omit<MapPharmacy, 'externalId' | 'latitu
   address: string | null
   phone: string | null
   openingHours: Record<number, MapPharmacy['todayOpeningHours']> | null
+  holidayOpeningHours?: MapPharmacy['todayOpeningHours']
+}
+
+export function normalizePharmacyDetailOpeningStatus(detail: PharmacyDetail): PharmacyDetail {
+  const openingStatus = getEffectiveOpeningStatus(detail)
+  return openingStatus === detail.openingStatus ? detail : { ...detail, openingStatus }
 }
 
 export function pharmacyDetailRoute(pharmacy: MapPharmacy, regionCode: string) {
@@ -110,5 +131,5 @@ export async function getPharmacyDetail(id: string, regionCode: unknown, signal:
   if (response.status === 404 || response.status === 400) return null
   const body = (await response.json()) as { success: boolean; data?: PharmacyDetail }
   if (!response.ok || !body.success || !body.data) throw new Error('약국 조회 실패')
-  return body.data
+  return normalizePharmacyDetailOpeningStatus(body.data)
 }

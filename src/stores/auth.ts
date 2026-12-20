@@ -9,6 +9,7 @@ const LOGOUT_URL = '/api/auth/logout'
 export interface AuthUser {
   id: number
   loginId: string
+  fullName?: string
   nickname: string
   role: UserRole
   regionCode: string
@@ -81,7 +82,8 @@ export const useAuthStore = defineStore('auth', () => {
 
   const isLoggedIn = computed(() => user.value !== null)
   const isStaff = computed(() => user.value?.role === 'PHARMACY_STAFF')
-  const homePath = computed(() => (isStaff.value ? '/staff' : '/'))
+  const isAdmin = computed(() => user.value?.role === 'ADMIN')
+  const homePath = computed(() => '/')
 
   function invalidateSessionQueries() {
     authGeneration += 1
@@ -174,6 +176,7 @@ export const useAuthStore = defineStore('auth', () => {
     initializationError,
     isLoggedIn,
     isStaff,
+    isAdmin,
     homePath,
     initialize,
     login,

@@ -10,10 +10,30 @@ const { pharmacy, loading, failed, retry, pickupId } = usePharmacyDetail(
   () => String(route.params.id),
   () => route.query.regionCode,
 )
-const days = ['월요일', '화요일', '수요일', '목요일', '금요일', '토요일', '일요일', '공휴일']
-function hoursText(hours?: MapPharmacy['todayOpeningHours']) {
-  return hours ? `${hours.opensAt}–${hours.closesAt}` : '운영시간 정보 없음'
+const days = ['월요일', '화요일', '수요일', '목요일', '금요일', '토요일', '일요일']
+function hoursText(hours: MapPharmacy['todayOpeningHours'] | undefined, missingText = '운영시간 정보 없음') {
+  return hours ? `${hours.opensAt}–${hours.closesAt}` : missingText
 }
+const todayHoursText = computed(() => {
+  const item = pharmacy.value
+  if (!item) return '운영시간 정보 없음'
+  if (item.todayOpeningHours) return hoursText(item.todayOpeningHours)
+  if (!item.openingHours) return '운영시간 정보 없음'
+  const day = new Date().getDay()
+  const weekdayKey = day === 0 ? 7 : day
+  return hoursText(item.openingHours[weekdayKey], '휴무')
+})
+const holidayHoursText = computed(() => {
+  const item = pharmacy.value
+  if (!item?.openingHours) return '운영시간 정보 없음'
+  if (Object.prototype.hasOwnProperty.call(item, 'holidayOpeningHours')) {
+    return hoursText(item.holidayOpeningHours, '휴무')
+  }
+  if (Object.prototype.hasOwnProperty.call(item.openingHours, 8)) {
+    return hoursText(item.openingHours[8], '휴무')
+  }
+  return '휴무'
+})
 const marker = computed<MapPharmacy | null>(() => {
   const item = pharmacy.value
   if (!item || item.latitude == null || item.longitude == null) return null
@@ -62,7 +82,7 @@ const marker = computed<MapPharmacy | null>(() => {
               </div>
               <div>
                 <dt>오늘</dt>
-                <dd>{{ hoursText(pharmacy.todayOpeningHours) }}</dd>
+                <dd>{{ todayHoursText }}</dd>
               </div>
               <div>
                 <dt>픽업</dt>
@@ -75,7 +95,11 @@ const marker = computed<MapPharmacy | null>(() => {
             <dl v-if="pharmacy.openingHours">
               <div v-for="(day, index) in days" :key="day">
                 <dt>{{ day }}</dt>
-                <dd>{{ hoursText(pharmacy.openingHours[index + 1]) }}</dd>
+                <dd>{{ hoursText(pharmacy.openingHours[index + 1], '휴무') }}</dd>
+              </div>
+              <div>
+                <dt>공휴일</dt>
+                <dd>{{ holidayHoursText }}</dd>
               </div>
             </dl>
             <p v-else>운영시간 정보 없음</p>

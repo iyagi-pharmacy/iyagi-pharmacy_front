@@ -15,7 +15,7 @@ declare module 'vue-router' {
 const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
   routes: [
-    { path: '/', name: 'home', component: HomeView, meta: { roles: ['CONSUMER'] } },
+    { path: '/', name: 'home', component: HomeView, meta: { roles: ['CONSUMER', 'PHARMACY_STAFF', 'ADMIN'] } },
     { path: '/login', name: 'login', component: () => import('../views/AuthView.vue'), meta: { public: true, guestOnly: true } },
     { path: '/signup', name: 'signup', component: () => import('../views/SignupView.vue'), meta: { public: true, guestOnly: true } },
     { path: '/signup/social', name: 'social-signup', component: () => import('../views/SignupView.vue'), meta: { public: true, guestOnly: true } },
@@ -37,6 +37,9 @@ const router = createRouter({
     { path: '/reminders/new', name: 'reminder-new', component: () => import('../views/RemindersView.vue') },
     { path: '/reminders/:id/edit', name: 'reminder-edit', component: () => import('../views/RemindersView.vue') },
     { path: '/mypage', name: 'mypage', component: () => import('../views/MyPageView.vue') },
+    { path: '/partnership/apply', name: 'partnership-apply', component: () => import('../views/MyPageView.vue'), meta: { roles: ['CONSUMER'] } },
+    { path: '/admin/partnerships', name: 'admin-partnerships', component: () => import('../views/AdminPartnershipsView.vue'), meta: { roles: ['ADMIN'] } },
+    { path: '/admin/partnerships/:id', name: 'admin-partnership-detail', component: () => import('../views/AdminPartnershipDetailView.vue'), meta: { roles: ['ADMIN'] } },
     { path: '/staff/login', redirect: '/login' },
     { path: '/staff', name: 'staff', component: () => import('../views/StaffView.vue'), meta: { roles: ['PHARMACY_STAFF'] } },
     { path: '/staff/reservations/:id', name: 'staff-reservation', component: () => import('../views/StaffReservationView.vue'), meta: { roles: ['PHARMACY_STAFF'] } },
@@ -82,7 +85,6 @@ router.beforeEach(async (to) => {
   }
 
   if (to.meta.roles && !to.meta.roles.includes(auth.user!.role)) return auth.homePath
-  if (auth.isStaff && !to.path.startsWith('/staff')) return '/staff'
   return true
 })
 

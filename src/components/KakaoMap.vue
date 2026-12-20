@@ -53,20 +53,33 @@ function updateMarkers() {
     needsFallbackCenter = false
   }
   for (const pharmacy of props.pharmacies ?? []) {
-    if (markers.has(pharmacy.externalId)) continue
     const style = getPharmacyMarkerStyle(pharmacy)
+    const partnership = pharmacy.partnershipApproved ? '승인된 제휴 약국' : '일반 약국'
+    const title = `${pharmacy.name} · ${style.label} · ${partnership}`
+    const imageSource = pharmacy.partnershipApproved ? style.partnerImage : style.image
+    const existing = markers.get(pharmacy.externalId)
+    if (existing) {
+      existing.button.title = title
+      existing.button.setAttribute('aria-label', title)
+      existing.button.setAttribute(
+        'aria-pressed',
+        String(props.selectedPharmacy?.externalId === pharmacy.externalId),
+      )
+      const image = existing.button.querySelector('img')
+      if (image && image.src !== new URL(imageSource, window.location.href).href) image.src = imageSource
+      continue
+    }
     const button = document.createElement('button')
     button.type = 'button'
     button.className = 'pharmacy-pin'
-    const partnership = pharmacy.partnershipApproved ? '승인된 제휴 약국' : '일반 약국'
-    button.title = `${pharmacy.name} · ${style.label} · ${partnership}`
+    button.title = title
     button.setAttribute('aria-label', button.title)
     button.setAttribute(
       'aria-pressed',
       String(props.selectedPharmacy?.externalId === pharmacy.externalId),
     )
     const image = document.createElement('img')
-    image.src = pharmacy.partnershipApproved ? style.partnerImage : style.image
+    image.src = imageSource
     image.alt = ''
     image.draggable = false
     button.append(image)
