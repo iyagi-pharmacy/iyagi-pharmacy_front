@@ -4,8 +4,10 @@ import { useRoute } from 'vue-router'
 import KakaoMap from '../components/KakaoMap.vue'
 import { openingStatusLabels, type MapPharmacy } from '../lib/pharmacySearch'
 import { usePharmacyDetail } from '../lib/usePharmacyDetail'
+import { useAuthStore } from '../stores/auth'
 
 const route = useRoute()
+const auth = useAuthStore()
 const { pharmacy, loading, failed, retry, pickupId } = usePharmacyDetail(
   () => String(route.params.id),
   () => route.query.regionCode,
@@ -34,6 +36,9 @@ const holidayHoursText = computed(() => {
   }
   return '휴무'
 })
+const isOwnPharmacy = computed(() =>
+  auth.user?.pharmacyId != null && pharmacy.value?.pharmacyId === auth.user.pharmacyId,
+)
 const marker = computed<MapPharmacy | null>(() => {
   const item = pharmacy.value
   if (!item || item.latitude == null || item.longitude == null) return null
@@ -86,7 +91,7 @@ const marker = computed<MapPharmacy | null>(() => {
               </div>
               <div>
                 <dt>픽업</dt>
-                <dd>{{ pickupId ? '전자처방전 픽업 가능' : '현재 예약 불가' }}</dd>
+                <dd>{{ isOwnPharmacy ? '소속 약국 예약 불가' : pickupId ? '전자처방전 픽업 가능' : '현재 예약 불가' }}</dd>
               </div>
             </dl>
           </article>
@@ -106,13 +111,16 @@ const marker = computed<MapPharmacy | null>(() => {
           </article>
           <div class="actions">
             <RouterLink
-              v-if="pickupId"
+              v-if="pickupId && !isOwnPharmacy"
               class="btn"
               :to="{ name: 'pickup', params: { pharmacyId: pickupId } }"
               >처방약 픽업 예약</RouterLink
             >
             <RouterLink class="btn btn--secondary" to="/pharmacies">다른 약국 보기</RouterLink>
           </div>
+          <p v-if="isOwnPharmacy" class="own-pharmacy-notice">
+            본인 소속 약국에는 처방약 픽업을 신청할 수 없어요.
+          </p>
         </section>
         <KakaoMap v-if="marker" compact :pharmacies="[marker]" />
         <p v-else class="empty-state">지도 위치 정보가 없어요.</p>
@@ -150,6 +158,15 @@ const marker = computed<MapPharmacy | null>(() => {
 .actions a {
   display: grid;
   place-items: center;
+}
+.own-pharmacy-notice {
+  margin: 0;
+  padding: 13px 15px;
+  border-radius: 10px;
+  background: var(--tinted);
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 700;
 }
 @media (max-width: 760px) {
   .detail-layout {

@@ -1,14 +1,64 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import HomePharmacyMap from '../components/HomePharmacyMap.vue'
 import StatusBadge from '../components/StatusBadge.vue'
+import { getActivePickupReservation, getPickupReservations, type PickupReservationListItem } from '../lib/pickupReservations'
 import { useAuthStore } from '../stores/auth'
 
 const router = useRouter()
 const auth = useAuthStore()
 const query = ref('')
+const activeReservation = ref<PickupReservationListItem | null>(null)
+const reservationLoading = ref(false)
+const reservationError = ref('')
+const reservationRetry = ref(0)
 const submitSearch = () => router.push({ path: '/consult', query: { q: query.value } })
+
+function formatDateTime(value: string) {
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? value : new Intl.DateTimeFormat('ko-KR', {
+    month:'long', day:'numeric', weekday:'short', hour:'numeric', minute:'2-digit',
+  }).format(date)
+}
+
+function nearestActiveReservation(items: PickupReservationListItem[]) {
+  return items
+    .filter(({ status }) => status === 'PENDING_CONFIRMATION' || status === 'CONFIRMED')
+    .sort((first, second) => {
+      const firstTime = new Date(first.pickupAt).getTime()
+      const secondTime = new Date(second.pickupAt).getTime()
+      if (Number.isNaN(firstTime)) return 1
+      if (Number.isNaN(secondTime)) return -1
+      return firstTime - secondTime
+    })[0] ?? null
+}
+
+watch([() => auth.user?.id, reservationRetry], async ([userId], _previous, onCleanup) => {
+  activeReservation.value = null
+  reservationError.value = ''
+  if (!userId) return
+  const request = new AbortController()
+  onCleanup(() => request.abort())
+  reservationLoading.value = true
+  try {
+    let item: PickupReservationListItem | null = null
+    try {
+      item = await getActivePickupReservation(request.signal)
+    } catch {
+      // 전용 진행 예약 API가 아직 제공되지 않으면 목록 조회로 대체한다.
+    }
+    if (!item && !request.signal.aborted) {
+      const page = await getPickupReservations({ page:0, size:50 }, request.signal)
+      item = nearestActiveReservation(page.content)
+    }
+    if (!request.signal.aborted) activeReservation.value = item
+  } catch (caught) {
+    if (!request.signal.aborted) reservationError.value = caught instanceof Error ? caught.message : '진행 중인 예약을 불러오지 못했어요.'
+  } finally {
+    if (!request.signal.aborted) reservationLoading.value = false
+  }
+}, { immediate:true })
 </script>
 
 <template>
@@ -47,16 +97,24 @@ const submitSearch = () => router.push({ path: '/consult', query: { q: query.val
         </div>
         <RouterLink to="/reservations">내 예약</RouterLink>
       </div>
-      <RouterLink class="reservation-card card" to="/reservations/DL-1203">
+      <section v-if="reservationLoading" class="reservation-card card reservation-state" role="status">진행 중인 예약을 확인하고 있어요.</section>
+      <section v-else-if="reservationError" class="reservation-card card reservation-state">
+        <p role="alert">{{ reservationError }}</p><button class="btn btn--secondary" type="button" @click="reservationRetry++">다시 시도</button>
+      </section>
+      <RouterLink v-else-if="activeReservation" class="reservation-card card" :to="`/reservations/${activeReservation.reservationId}`">
         <div>
-          <StatusBadge status="pending" />
-          <h3>한빛약국에서 확인 중이에요</h3>
-          <p>12월 9일 오후 5:30 · 예약번호 DL-1203</p>
+          <StatusBadge :status="activeReservation.status === 'CONFIRMED' ? 'confirmed' : 'pending'" />
+          <h3>{{ activeReservation.pharmacyName }}{{ activeReservation.status === 'CONFIRMED' ? ' 예약이 확정됐어요' : '에서 확인 중이에요' }}</h3>
+          <p>{{ formatDateTime(activeReservation.pickupAt) }} · 예약번호 {{ activeReservation.reservationNumber }}</p>
         </div>
         <div class="progress">
-          <span class="active">요청</span><span>약국 확정</span><span>수령 완료</span>
+          <span class="active">요청</span><span :class="{active:activeReservation.status==='CONFIRMED'}">약국 확정</span><span>수령 완료</span>
         </div>
       </RouterLink>
+      <section v-else class="reservation-card card reservation-state">
+        <div><h3>진행 중인 예약이 없어요</h3><p>가까운 제휴 약국에서 처방약 픽업을 신청해 보세요.</p></div>
+        <RouterLink class="btn" to="/pharmacies">약국 찾기</RouterLink>
+      </section>
     </section>
   </main>
 </template>
@@ -160,6 +218,8 @@ const submitSearch = () => router.push({ path: '/consult', query: { q: query.val
   margin: 0;
   color: var(--muted);
 }
+.reservation-state { justify-items:start; }
+.reservation-state > p { margin:0; }
 .progress {
   display: grid;
   grid-template-columns: repeat(3, 1fr);

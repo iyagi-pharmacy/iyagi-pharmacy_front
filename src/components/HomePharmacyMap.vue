@@ -14,8 +14,10 @@ import {
   searchPharmacies,
   type MapPharmacy,
 } from '../lib/pharmacySearch'
+import { useAuthStore } from '../stores/auth'
 
 const props = defineProps<{ full?: boolean; regionCode: string }>()
+const auth = useAuthStore()
 const provinceRequest = new AbortController()
 let pharmacyRequest = new AbortController()
 const activeRegionCode = ref(props.regionCode)
@@ -64,6 +66,10 @@ watch([query, onlyPartner, activeRegionCode], () => {
 })
 const selectedPharmacy = computed(() =>
   visiblePharmacies.value.find(({ externalId }) => externalId === selectedId.value),
+)
+const selectedOwnPharmacy = computed(() =>
+  auth.user?.pharmacyId != null &&
+  selectedPharmacy.value?.pharmacyId === auth.user.pharmacyId,
 )
 
 const pharmacyOptions = computed(() =>
@@ -292,7 +298,7 @@ onUnmounted(() => {
             >상세 보기</RouterLink
           >
           <RouterLink
-            v-if="selectedPharmacy.partnershipApproved && selectedPharmacy.pharmacyId !== null"
+            v-if="selectedPharmacy.partnershipApproved && selectedPharmacy.pharmacyId !== null && !selectedOwnPharmacy"
             class="btn"
             :to="{
               name: 'pickup',
@@ -301,6 +307,9 @@ onUnmounted(() => {
             >픽업 예약</RouterLink
           >
         </div>
+        <p v-if="selectedOwnPharmacy" class="own-pharmacy-notice">
+          소속 약국에는 픽업을 신청할 수 없어요.
+        </p>
       </section>
     </KakaoMap>
     <div class="map-controls">
@@ -469,6 +478,14 @@ onUnmounted(() => {
 .map-pharmacy .btn {
   padding-inline: 12px;
   min-height: 38px;
+}
+.map-pharmacy .own-pharmacy-notice {
+  padding: 9px 10px;
+  border-radius: 8px;
+  background: var(--tinted);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
 }
 .map-legend {
   display: flex;
