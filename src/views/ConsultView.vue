@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import {
   createSymptomConversation,
   fetchConversationDetail,
+  type ConversationSummary,
   sendSymptomMessage,
 } from '../lib/conversations'
 import {
@@ -68,6 +69,7 @@ const displayedMessages = computed(() => {
 const answering = computed(() => displayedMessages.value.some((row) => row.status === 'streaming'))
 const input = ref(typeof route.query.q === 'string' ? route.query.q : '')
 const selectedPhoto = ref<File | null>(null)
+const currentRoom = ref<ConversationSummary>()
 const chatEnd = ref<HTMLElement | null>(null)
 const title = computed(() =>
   mode.value === 'interaction'
@@ -87,6 +89,11 @@ let pendingCreation: AbortController | undefined
 type ConversationDetail = Awaited<ReturnType<typeof fetchConversationDetail>>
 
 function displayHistory(detail: ConversationDetail) {
+  currentRoom.value = {
+    conversationId: detail.conversationId,
+    mode: detail.mode,
+    updatedAt: detail.updatedAt,
+  }
   // 상세 조회를 시작한 뒤 202가 도착할 수 있다. 저장 이력은 추가 전용이므로
   // 먼저 표시한 서버 메시지도 ID로 병합하고 현재 방의 저장 순서를 유지한다.
   const saved = new Map<number, ChatMessage>()
@@ -181,6 +188,7 @@ watch(
     // 방금 생성한 방의 ID를 주소에 반영한 경우에는 진행 중인 전송을 유지한다.
     if (route.name === 'consult' && typeof id === 'string' && id === currentId.value) return
 
+    currentRoom.value = undefined
     // 다른 방이나 새 상담 화면으로 이동하면 이전 요청을 정리한다.
     pendingCreation?.abort()
     pendingCreation = undefined
@@ -403,8 +411,7 @@ const send = async () => {
       <div class="history">
         <strong>이전 대화</strong>
 
-        <!-- 새 방 생성이 끝난 뒤 목록을 조회해야 방금 만든 방도 응답에 포함된다. -->
-        <ConversationList v-if="!creating" :key="currentId" compact />
+        <ConversationList :key="currentId" compact :current-room="currentRoom" />
 
         <RouterLink to="/consult/history">전체 대화 보기</RouterLink>
       </div>
@@ -432,7 +439,10 @@ const send = async () => {
         <div>
           <p v-if="hasSelectedType" class="eyebrow">대화가 이어서 저장돼요</p>
           <h2 v-if="detailLoading || detailError">이전 상담</h2>
-          <h2 v-else>{{ hasSelectedType ? title : '상담 유형을 선택해 주세요' }}</h2>
+          <h2 v-else>
+            {{ hasSelectedType ? title : '상담 유형을 선택해 주세요'
+            }}<template v-if="currentRoom"> #{{ currentRoom.conversationId }}</template>
+          </h2>
         </div>
         <span v-if="hasSelectedType" class="online">AI 상담 중</span>
       </header>
