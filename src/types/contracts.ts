@@ -1,4 +1,4 @@
-export type UserRole = 'CONSUMER' | 'PHARMACY_STAFF'
+export type UserRole = 'CONSUMER' | 'PHARMACY_STAFF' | 'ADMIN'
 export type Gender = 'MALE' | 'FEMALE' | 'OTHER'
 export type PartnershipStatus = 'PENDING' | 'APPROVED' | 'REJECTED'
 export type ReservationStatus = 'PENDING' | 'CONFIRMED' | 'COMPLETED' | 'CANCELLED' | 'REJECTED'

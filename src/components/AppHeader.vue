@@ -8,7 +8,7 @@ import BrandLogo from './BrandLogo.vue'
 const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
-const { user, isLoggedIn, isStaff, homePath } = storeToRefs(auth)
+const { user, isLoggedIn, isStaff, isAdmin, homePath } = storeToRefs(auth)
 const openMode = ref<'hover' | 'click' | null>(null)
 const logoutError = ref('')
 const loggingOut = ref(false)
@@ -80,14 +80,11 @@ onUnmounted(() => document.removeEventListener('pointerdown', closeOnOutsideClic
       <RouterLink class="brand" :to="brandTarget" aria-label="AI약이"
         ><BrandLogo size="small"
       /></RouterLink>
-      <nav v-if="isLoggedIn && !isStaff" class="desktop-nav" aria-label="주요 메뉴">
+      <nav v-if="isLoggedIn" class="desktop-nav" aria-label="주요 메뉴">
         <RouterLink to="/consult">AI 상담</RouterLink>
         <RouterLink to="/medications">내 약</RouterLink>
         <RouterLink to="/pharmacies">약국 지도</RouterLink>
         <RouterLink to="/reservations">내 예약</RouterLink>
-      </nav>
-      <nav v-else-if="isLoggedIn" class="desktop-nav" aria-label="약국 업무 메뉴">
-        <RouterLink to="/staff">예약 관리</RouterLink>
       </nav>
       <div v-if="!isLoggedIn" class="guest-actions">
         <RouterLink class="signup-link" to="/signup">회원가입</RouterLink>
@@ -122,8 +119,9 @@ onUnmounted(() => document.removeEventListener('pointerdown', closeOnOutsideClic
           aria-label="계정 메뉴"
         >
           <div class="profile-options">
-            <RouterLink v-if="!isStaff" to="/mypage" @click="closeProfile">마이페이지</RouterLink>
-            <RouterLink v-else to="/staff" @click="closeProfile">약국 관리</RouterLink>
+            <RouterLink to="/mypage" @click="closeProfile">마이페이지</RouterLink>
+            <RouterLink v-if="isAdmin" to="/admin/partnerships" @click="closeProfile">제휴 신청 관리</RouterLink>
+            <RouterLink v-if="isStaff" to="/staff" @click="closeProfile">약국 관리</RouterLink>
             <button type="button" :disabled="loggingOut" @click="submitLogout">
               {{ loggingOut ? '로그아웃 중...' : '로그아웃' }}
             </button>
