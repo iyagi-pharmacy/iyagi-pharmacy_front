@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch, onUnmounted } from 'vue'
+import { computed, nextTick, ref, watch, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   createSymptomConversation,
@@ -70,7 +70,21 @@ const answering = computed(() => displayedMessages.value.some((row) => row.statu
 const input = ref(typeof route.query.q === 'string' ? route.query.q : '')
 const selectedPhoto = ref<File | null>(null)
 const currentRoom = ref<ConversationSummary>()
-const chatEnd = ref<HTMLElement | null>(null)
+const messageList = ref<HTMLElement | null>(null)
+const messageContent = ref<HTMLElement | null>(null)
+function scrollToLatest() {
+  const list = messageList.value
+  if (list) list.scrollTop = list.scrollHeight
+}
+// 목록만 이동한다. 웹폰트 로딩이나 줄바꿈으로 렌더링 뒤 높이가 달라져도 끝을 맞춘다.
+watch(displayedMessages, scrollToLatest, { flush: 'post' })
+let contentObserver: ResizeObserver | undefined
+onMounted(() => {
+  if (typeof ResizeObserver === 'undefined' || !messageContent.value) return
+  contentObserver = new ResizeObserver(scrollToLatest)
+  contentObserver.observe(messageContent.value)
+})
+onUnmounted(() => contentObserver?.disconnect())
 const title = computed(() =>
   mode.value === 'interaction'
     ? '의약품 병용 확인'
@@ -135,8 +149,6 @@ watch(currentId, (id, _, onCleanup) => {
       if (controller.signal.aborted || currentId.value !== id) return
       displayHistory(detail)
       if (!disconnected) replyNotice.value = ''
-      await nextTick()
-      chatEnd.value?.scrollIntoView?.({ behavior: 'smooth' })
     } catch {
       if (!controller.signal.aborted && currentId.value === id) {
         replyNotice.value = '대화를 갱신하지 못했어요.'
@@ -154,7 +166,6 @@ watch(currentId, (id, _, onCleanup) => {
     if (!active || currentId.value !== id) return
     if (event instanceof MessageEvent) receiveReplyEvent(jobs.value, event)
     if (event.type === 'done') void refresh()
-    void nextTick(() => chatEnd.value?.scrollIntoView?.({ block: 'nearest' }))
   }
   for (const name of ['delta', 'result', 'done']) stream.addEventListener(name, onReply)
   stream.addEventListener('error', (event) => {
@@ -341,8 +352,6 @@ const send = async () => {
       jobs.value.set(result.jobId, reply)
       input.value = ''
       void refreshCurrentRoom?.()
-      await nextTick()
-      chatEnd.value?.scrollIntoView?.({ behavior: 'smooth' })
     } catch (error) {
       if (!controller.signal.aborted) {
         createError.value =
@@ -382,8 +391,6 @@ const send = async () => {
       text: '입력한 품목을 기준으로 DUR 정보를 확인했어요. 성분 중복과 병용 주의 여부를 약사와 다시 확인해 주세요.',
     })
   persistDemo()
-  await nextTick()
-  chatEnd.value?.scrollIntoView?.({ behavior: 'smooth' })
 }
 </script>
 
@@ -446,85 +453,86 @@ const send = async () => {
         </div>
         <span v-if="hasSelectedType" class="online">AI 상담 중</span>
       </header>
-      <div class="messages" aria-live="polite">
-        <p v-if="detailLoading" role="status">상담 내용을 불러오는 중이에요.</p>
+      <div ref="messageList" class="messages" aria-live="polite">
+        <div ref="messageContent" class="message-content">
+          <p v-if="detailLoading" role="status">상담 내용을 불러오는 중이에요.</p>
 
-        <div v-else-if="detailError" class="detail-error">
-          <!-- 서버 응답에 맞는 안내 문구를 표시하고, 바로 아래에 복귀 동작을 둔다. -->
-          <p role="alert">{{ detailError }}</p>
-          <RouterLink class="btn" :to="{ name: 'consult-history' }">
-            <span aria-hidden="true">←</span>
-            이전 대화로 돌아가기
-          </RouterLink>
-        </div>
+          <div v-else-if="detailError" class="detail-error">
+            <!-- 서버 응답에 맞는 안내 문구를 표시하고, 바로 아래에 복귀 동작을 둔다. -->
+            <p role="alert">{{ detailError }}</p>
+            <RouterLink class="btn" :to="{ name: 'consult-history' }">
+              <span aria-hidden="true">←</span>
+              이전 대화로 돌아가기
+            </RouterLink>
+          </div>
 
-        <p v-else-if="currentId && messages.length === 0">아직 저장된 메시지가 없어요.</p>
-        <p v-if="creating" role="status">상담방을 만들고 있어요.</p>
-        <div v-if="replyNotice" role="status">
-          {{ replyNotice }}
-          <button type="button" @click="refreshCurrentRoom?.()">대화 다시 불러오기</button>
-        </div>
-        <div v-if="createError" role="alert">
-          {{ createError }}
-          <!-- 생성에 실패하면 입력창에 남은 질문으로 다시 시도한다. -->
-          <button type="button" @click="send">다시 시도</button>
-        </div>
-        <div v-if="mode === 'photo'" class="photo-request">
-          <strong>약 사진을 올려주세요</strong>
-          <p>낱알, 포장 또는 처방전 사진에서 식별 후보를 찾아요.</p>
-          <FilePicker
-            id="consult-photo"
-            accept="image/*"
-            hint="선명한 사진 한 개"
-            :initial-name="selectedPhoto?.name"
-            @change="onPhoto"
-          />
-        </div>
-        <article
-          v-for="(item, index) in displayedMessages"
-          :key="item.messageId ?? (item.jobId ? 'job-' + item.jobId : 'demo-' + index)"
-          class="message"
-          :class="item.from"
-        >
-          <p v-if="item.text">{{ item.text }}</p>
-          <small v-if="item.status === 'streaming'" role="status">답변 작성 중…</small>
-          <small v-if="item.error" role="alert">{{ item.error }}</small>
-          <div v-for="(card, cardIndex) in item.cards" :key="cardIndex" class="result-card">
-            <strong>{{ card.title }}</strong
-            ><span>{{ card.description }}</span>
-            <a
-              v-if="card.sourceUrl && /^https?:\/\//i.test(card.sourceUrl)"
-              :href="card.sourceUrl"
-              >{{ card.sourceName || '출처 확인' }}</a
-            >
-            <span v-else-if="card.sourceName">{{ card.sourceName }}</span>
+          <p v-else-if="currentId && messages.length === 0">아직 저장된 메시지가 없어요.</p>
+          <p v-if="creating" role="status">상담방을 만들고 있어요.</p>
+          <div v-if="replyNotice" role="status">
+            {{ replyNotice }}
+            <button type="button" @click="refreshCurrentRoom?.()">대화 다시 불러오기</button>
           </div>
-          <div v-if="item.card" class="result-card">
-            <strong>{{
-              item.card === 'photo' ? '식별 후보 · 타이레놀정 500mg' : '타이레놀정 500mg'
-            }}</strong
-            ><span>{{
-              item.card === 'photo'
-                ? '흰색 장방형 정제 · 각인을 반드시 대조하세요.'
-                : '해열·진통에 사용하는 일반의약품'
-            }}</span>
-            <dl>
-              <div>
-                <dt>복용법</dt>
-                <dd>성인 1회 1~2정, 1일 3~4회</dd>
-              </div>
-              <div>
-                <dt>주의</dt>
-                <dd>다른 아세트아미노펜 제품과 중복 복용하지 마세요.</dd>
-              </div>
-            </dl>
-            <RouterLink
-              :to="{ path: '/drugs/1', query: currentId ? { conversationId: currentId } : {} }"
-              >공식 품목 정보 확인</RouterLink
-            >
+          <div v-if="createError" role="alert">
+            {{ createError }}
+            <!-- 생성에 실패하면 입력창에 남은 질문으로 다시 시도한다. -->
+            <button type="button" @click="send">다시 시도</button>
           </div>
-        </article>
-        <div ref="chatEnd"></div>
+          <div v-if="mode === 'photo'" class="photo-request">
+            <strong>약 사진을 올려주세요</strong>
+            <p>낱알, 포장 또는 처방전 사진에서 식별 후보를 찾아요.</p>
+            <FilePicker
+              id="consult-photo"
+              accept="image/*"
+              hint="선명한 사진 한 개"
+              :initial-name="selectedPhoto?.name"
+              @change="onPhoto"
+            />
+          </div>
+          <article
+            v-for="(item, index) in displayedMessages"
+            :key="item.messageId ?? (item.jobId ? 'job-' + item.jobId : 'demo-' + index)"
+            class="message"
+            :class="item.from"
+          >
+            <p v-if="item.text">{{ item.text }}</p>
+            <small v-if="item.status === 'streaming'" role="status">답변 작성 중…</small>
+            <small v-if="item.error" role="alert">{{ item.error }}</small>
+            <div v-for="(card, cardIndex) in item.cards" :key="cardIndex" class="result-card">
+              <strong>{{ card.title }}</strong
+              ><span>{{ card.description }}</span>
+              <a
+                v-if="card.sourceUrl && /^https?:\/\//i.test(card.sourceUrl)"
+                :href="card.sourceUrl"
+                >{{ card.sourceName || '출처 확인' }}</a
+              >
+              <span v-else-if="card.sourceName">{{ card.sourceName }}</span>
+            </div>
+            <div v-if="item.card" class="result-card">
+              <strong>{{
+                item.card === 'photo' ? '식별 후보 · 타이레놀정 500mg' : '타이레놀정 500mg'
+              }}</strong
+              ><span>{{
+                item.card === 'photo'
+                  ? '흰색 장방형 정제 · 각인을 반드시 대조하세요.'
+                  : '해열·진통에 사용하는 일반의약품'
+              }}</span>
+              <dl>
+                <div>
+                  <dt>복용법</dt>
+                  <dd>성인 1회 1~2정, 1일 3~4회</dd>
+                </div>
+                <div>
+                  <dt>주의</dt>
+                  <dd>다른 아세트아미노펜 제품과 중복 복용하지 마세요.</dd>
+                </div>
+              </dl>
+              <RouterLink
+                :to="{ path: '/drugs/1', query: currentId ? { conversationId: currentId } : {} }"
+                >공식 품목 정보 확인</RouterLink
+              >
+            </div>
+          </article>
+        </div>
       </div>
       <form v-if="hasSelectedType" class="chat-input" @submit.prevent="send">
         <button type="button" aria-label="사진 첨부" @click="openPhotoPicker">사진</button
@@ -551,12 +559,14 @@ const send = async () => {
   display: grid;
   grid-template-columns: 240px minmax(0, 1fr);
   gap: 28px;
-  min-height: calc(100vh - 72px);
-  padding-top: 32px;
+  height: calc(100dvh - 73px); /* 데스크톱 헤더와 하단 테두리 */
+  grid-template-rows: minmax(0, 1fr);
+  padding: 24px 0;
 }
 .consult-sidebar {
   display: grid;
   align-content: start;
+  overflow-y: auto;
   gap: 8px;
 }
 .consult-sidebar h1 {
@@ -596,7 +606,7 @@ const send = async () => {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
   min-width: 0;
-  min-height: 680px;
+  min-height: 0;
   overflow: hidden;
   border: 1px solid var(--border);
   border-radius: 16px;
@@ -625,12 +635,18 @@ const send = async () => {
   font-size: 12px;
   font-weight: 700;
 }
-.messages {
+.message-content {
   display: flex;
   flex-direction: column;
   gap: 16px;
+  min-height: 100%;
+}
+.messages {
   padding: 24px;
-  overflow: auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  overflow-anchor: none;
   background: #faf4e6;
 }
 .photo-request {
@@ -759,16 +775,16 @@ const send = async () => {
 }
 @media (max-width: 720px) {
   .consult-page {
-    display: block;
+    grid-template-columns: minmax(0, 1fr);
+    height: calc(100dvh - 61px);
     width: 100%;
-    padding: 0 0 78px;
+    padding: 0 0 calc(69px + env(safe-area-inset-bottom));
   }
   .consult-sidebar {
     display: none;
   }
   .chat-panel {
     grid-template-rows: auto auto minmax(0, 1fr) auto;
-    min-height: calc(100vh - 138px);
     border: 0;
     border-radius: 0;
   }
