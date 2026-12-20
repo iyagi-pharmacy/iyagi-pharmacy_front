@@ -1,21 +1,81 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import StatusBadge from '../components/StatusBadge.vue'
-import { reservations, type ReservationStatus } from '../data/mockData'
+import { getPickupReservations, type PickupReservationListItem, type PickupReservationStatus } from '../lib/pickupReservations'
 
-const filter = ref<'all' | ReservationStatus>('all')
-const visible = computed(() => filter.value === 'all' ? reservations : reservations.filter((item) => item.status === filter.value))
+const filters: { value: 'ALL' | PickupReservationStatus; label: string }[] = [
+  { value: 'ALL', label: '전체' },
+  { value: 'PENDING_CONFIRMATION', label: '확인 대기' },
+  { value: 'CONFIRMED', label: '예약 확정' },
+  { value: 'COMPLETED', label: '수령 완료' },
+  { value: 'CANCELLED', label: '취소·거절' },
+]
+const filter = ref<(typeof filters)[number]['value']>('ALL')
+const items = ref<PickupReservationListItem[]>([])
+const loading = ref(false)
+const error = ref('')
+const retry = ref(0)
+
+const visibleItems = computed(() => filter.value === 'CANCELLED'
+  ? items.value.filter(({ status }) => status === 'CANCELLED' || status === 'REJECTED')
+  : items.value)
+
+function uiStatus(status: PickupReservationStatus) {
+  if (status === 'PENDING_CONFIRMATION') return 'pending' as const
+  if (status === 'CONFIRMED') return 'confirmed' as const
+  if (status === 'COMPLETED') return 'completed' as const
+  return 'failed' as const
+}
+function statusLabel(status: PickupReservationStatus) {
+  return { PENDING_CONFIRMATION:'확인 대기', CONFIRMED:'예약 확정', COMPLETED:'수령 완료', CANCELLED:'예약 취소', REJECTED:'예약 거절' }[status]
+}
+function formatDateTime(value: string) {
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? value : new Intl.DateTimeFormat('ko-KR', {
+    month:'long', day:'numeric', weekday:'short', hour:'numeric', minute:'2-digit',
+  }).format(date)
+}
+
+watch([filter, retry], async ([status], _previous, onCleanup) => {
+  const request = new AbortController()
+  onCleanup(() => request.abort())
+  loading.value = true
+  error.value = ''
+  try {
+    const page = await getPickupReservations({
+      status: status === 'ALL' || status === 'CANCELLED' ? undefined : status,
+      page: 0,
+      size: 50,
+    }, request.signal)
+    if (!request.signal.aborted) items.value = page.content
+  } catch (caught) {
+    if (!request.signal.aborted) error.value = caught instanceof Error ? caught.message : '예약 목록을 불러오지 못했어요.'
+  } finally {
+    if (!request.signal.aborted) loading.value = false
+  }
+}, { immediate:true })
 </script>
 
 <template>
   <main class="page page--narrow">
-    <p class="eyebrow">내 예약</p><h1 class="page-title">내 약국 예약</h1><p class="page-lead">신청한 픽업 예약의 진행 상태와 지난 기록을 확인하세요.</p>
+    <p class="eyebrow">내 예약</p>
+    <h1 class="page-title">내 약국 예약</h1>
+    <p class="page-lead">신청한 픽업 예약의 진행 상태와 지난 기록을 확인하세요.</p>
     <div class="filters" role="group" aria-label="예약 상태 필터">
-      <button v-for="item in [{v:'all',l:'전체'},{v:'pending',l:'확인 대기'},{v:'confirmed',l:'예약 확정'},{v:'completed',l:'수령 완료'}]" :key="item.v" :class="{ active: filter === item.v }" @click="filter = item.v as typeof filter">{{ item.l }}</button>
+      <button v-for="item in filters" :key="item.value" :class="{ active:filter === item.value }" @click="filter = item.value">{{ item.label }}</button>
     </div>
-    <section class="reservation-list">
-      <RouterLink v-for="item in visible" :key="item.id" class="reservation-row" :to="`/reservations/${item.id}`">
-        <span class="document" aria-hidden="true">▤</span><span class="main"><strong>{{ item.pharmacy }}</strong><small>{{ item.date }} · {{ item.id }}</small></span><StatusBadge :status="item.status" />
+    <section v-if="loading" class="empty-state" role="status">예약 목록을 불러오고 있어요.</section>
+    <section v-else-if="error" class="empty-state">
+      <p role="alert">{{ error }}</p><button class="btn" type="button" @click="retry++">다시 시도</button>
+    </section>
+    <section v-else-if="!visibleItems.length" class="empty-state">
+      <h2>해당 상태의 예약이 없어요</h2><p>제휴 약국에서 처방약 픽업을 신청해 보세요.</p><RouterLink class="btn" to="/pharmacies">약국 찾기</RouterLink>
+    </section>
+    <section v-else class="reservation-list">
+      <RouterLink v-for="item in visibleItems" :key="item.reservationId" class="reservation-row" :to="`/reservations/${item.reservationId}`">
+        <span class="document" aria-hidden="true">▤</span>
+        <span class="main"><strong>{{ item.pharmacyName }}</strong><small>{{ formatDateTime(item.pickupAt) }} · {{ item.reservationNumber }}</small></span>
+        <StatusBadge :status="uiStatus(item.status)" :label="statusLabel(item.status)" />
       </RouterLink>
     </section>
   </main>
