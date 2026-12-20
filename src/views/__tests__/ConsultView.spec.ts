@@ -281,3 +281,97 @@ it('질문 접수가 실패하면 입력을 유지하고 같은 방에 다시 �
     fetchMock.mock.calls.filter(([url]) => url === '/api/v1/ai/conversations/12/messages'),
   ).toHaveLength(2)
 })
+
+function emitReply(stream: TestEventSource, type: string, jobId: number, fields = {}) {
+  stream.dispatchEvent(new MessageEvent(type, { data: JSON.stringify({ jobId, ...fields }) }))
+}
+
+it('두 질문의 조각과 카드를 해당 답변에 표시하고 재진입하면 저장 순서로 한 번씩 복원한다', async () => {
+  const history: [string, string][] = []
+  let accept!: (response: Response) => void
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((url: string, options: RequestInit) => {
+      if (url.endsWith('/csrf')) return Promise.resolve(csrfResponse())
+      if (options.method === 'POST')
+        return new Promise<Response>((resolve) => {
+          accept = resolve
+        })
+      return Promise.resolve(historyResponse(12, history))
+    }),
+  )
+  const { view, router } = await openConsult('/consult?conversationId=12')
+  const stream = TestEventSource.connections[0]!
+  for (const [index, question] of ['첫 질문', '후속 질문'].entries()) {
+    const id = index * 2 + 1
+    const jobId = id + 10 // 질문 ID와 작업 ID의 연결은 202 응답에서 읽어야 한다.
+    await view.get('#consult-message').setValue(question)
+    await view.get('form').trigger('submit')
+    await flushPromises()
+    emitReply(stream, 'delta', jobId, { text: '질문을 받았어요. ' })
+    accept(
+      Response.json(
+        { jobId, message: { messageId: id, role: 'USER', text: question } },
+        { status: 202 },
+      ),
+    )
+    // 접수 직후의 상세 조회가 아직 질문을 포함하지 않아도 먼저 받은 조각을 유지한다.
+    await flushPromises()
+    expect(view.findAll('.message.ai p').at(-1)?.text()).toBe('질문을 받았어요.')
+    expect(view.get('.send').attributes('disabled')).toBeDefined()
+    emitReply(stream, 'delta', jobId, { text: '테스트 답변이에요.' })
+    emitReply(stream, 'result', jobId, {
+      cards: [{ title: question + ' 카드', description: '테스트 결과' }],
+    })
+    await flushPromises()
+    const answer = '질문을 받았어요. 테스트 답변이에요.'
+    const bubble = view.findAll('.message.ai').at(-1)!
+    expect(bubble.get('p').text()).toBe(answer)
+    expect(bubble.get('.result-card strong').text()).toBe(question + ' 카드')
+    history.push(['USER', question], ['ASSISTANT', answer])
+    emitReply(stream, 'done', jobId)
+    await flushPromises()
+    expect(view.get('.send').attributes('disabled')).toBeUndefined()
+    expect(view.findAll('.message p').map((row) => row.text())).toEqual(
+      history.map(([, text]) => text),
+    )
+  }
+  await router.push('/consult')
+  await flushPromises()
+  await router.push('/consult?conversationId=12')
+  await flushPromises()
+  expect(view.findAll('.message p').map((row) => row.text())).toEqual(
+    history.map(([, text]) => text),
+  )
+})
+
+it('작업 오류는 해당 답변에 표시하고 연결이 끊기면 상세를 다시 조회한다', async () => {
+  const history: [string, string][] = [['USER', '질문']]
+  const fetchMock = vi.fn((url: string) =>
+    Promise.resolve(historyResponse(url.endsWith('/13') ? 13 : 12, history)),
+  )
+  vi.stubGlobal('fetch', fetchMock)
+  const { view, router } = await openConsult('/consult?conversationId=12')
+  const stream = TestEventSource.connections[0]!
+  emitReply(stream, 'delta', 1, { text: '작성 중인 답변' })
+  emitReply(stream, 'error', 1, { code: 'AI_JOB_FAILED', message: '요청을 처리하지 못했습니다.' })
+  await flushPromises()
+  expect(view.get('.message.ai [role="alert"]').text()).toBe('요청을 처리하지 못했습니다.')
+  expect(view.get('.send').attributes('disabled')).toBeUndefined()
+  stream.dispatchEvent(new Event('error'))
+  await flushPromises()
+  expect(fetchMock).toHaveBeenCalledTimes(2)
+  expect(view.text()).toContain('실시간 연결이 끊겼어요.')
+  history.splice(0, history.length, ['USER', '새 방 질문'])
+  await router.push('/consult?conversationId=13')
+  await flushPromises()
+  emitReply(stream, 'delta', 1, { text: '늦게 도착한 답변' })
+  emitReply(stream, 'error', 1, { message: '이전 방 오류' })
+  emitReply(stream, 'done', 1)
+  await flushPromises()
+  expect(view.findAll('.message').map((row) => row.text())).toEqual(['새 방 질문'])
+  expect(fetchMock).toHaveBeenCalledTimes(3)
+  const currentStream = TestEventSource.connections.at(-1)!
+  view.unmount()
+  expect(currentStream.close).toHaveBeenCalledOnce()
+})
