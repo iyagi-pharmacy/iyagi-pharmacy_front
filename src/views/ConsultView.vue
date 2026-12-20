@@ -70,6 +70,8 @@ const answering = computed(() => displayedMessages.value.some((row) => row.statu
 const input = ref(typeof route.query.q === 'string' ? route.query.q : '')
 const selectedPhoto = ref<File | null>(null)
 const currentRoom = ref<ConversationSummary>()
+// 새 방을 만들었을 때만 목록을 다시 조회한다. 기존 방 사이의 이동은 목록을 유지한다.
+const lastCreatedRoomId = ref('')
 const messageList = ref<HTMLElement | null>(null)
 const messageContent = ref<HTMLElement | null>(null)
 function scrollToLatest() {
@@ -98,6 +100,11 @@ const createError = ref('')
 const detailLoading = ref(false)
 const detailError = ref('')
 const hasSelectedType = ref(false)
+const roomUnavailable = computed(() => detailLoading.value || Boolean(detailError.value))
+const selectedServerId = computed(() => {
+  const id = route.query.conversationId
+  return typeof id === 'string' && /^\d+$/.test(id) ? id : undefined
+})
 let pendingCreation: AbortController | undefined
 
 type ConversationDetail = Awaited<ReturnType<typeof fetchConversationDetail>>
@@ -199,7 +206,6 @@ watch(
     // 방금 생성한 방의 ID를 주소에 반영한 경우에는 진행 중인 전송을 유지한다.
     if (route.name === 'consult' && typeof id === 'string' && id === currentId.value) return
 
-    currentRoom.value = undefined
     // 다른 방이나 새 상담 화면으로 이동하면 이전 요청을 정리한다.
     pendingCreation?.abort()
     pendingCreation = undefined
@@ -215,7 +221,8 @@ watch(
 
       // 이전 방의 메시지나 입력이 다음 방에 잠깐 보이지 않게 한다.
       currentId.value = ''
-      hasSelectedType.value = false
+      mode.value = 'symptom'
+      hasSelectedType.value = true
       messages.value = []
       input.value = ''
       selectedPhoto.value = null
@@ -226,8 +233,6 @@ watch(
         if (controller.signal.aborted) return
 
         currentId.value = String(detail.conversationId)
-        mode.value = 'symptom' // 현재 서버에서 생성 가능한 유형은 SYMPTOM이다.
-        hasSelectedType.value = true
 
         displayHistory(detail)
       } catch (error) {
@@ -245,6 +250,7 @@ watch(
       return
     }
 
+    currentRoom.value = undefined
     const existing = conversations.find((item) => item.id === id)
     const requestedMode = route.query.mode
     mode.value =
@@ -299,7 +305,7 @@ const openPhotoPicker = async () => {
 }
 
 const send = async () => {
-  if (creating.value || answering.value || !hasSelectedType.value) return
+  if (roomUnavailable.value || creating.value || answering.value || !hasSelectedType.value) return
 
   const text = input.value.trim()
   if (mode.value === 'photo' && !selectedPhoto.value) return
@@ -319,6 +325,7 @@ const send = async () => {
         const id = await createSymptomConversation(controller.signal)
         if (controller.signal.aborted) return
         currentId.value = id
+        lastCreatedRoomId.value = id
       }
 
       // 재시도할 때도 주소가 아직 이전 화면이면 같은 방으로 다시 이동한다.
@@ -418,7 +425,7 @@ const send = async () => {
       <div class="history">
         <strong>이전 대화</strong>
 
-        <ConversationList :key="currentId" compact :current-room="currentRoom" />
+        <ConversationList :key="lastCreatedRoomId" compact :current-room="currentRoom" />
 
         <RouterLink to="/consult/history">전체 대화 보기</RouterLink>
       </div>
@@ -445,13 +452,12 @@ const send = async () => {
       <header>
         <div>
           <p v-if="hasSelectedType" class="eyebrow">대화가 이어서 저장돼요</p>
-          <h2 v-if="detailLoading || detailError">이전 상담</h2>
-          <h2 v-else>
+          <h2>
             {{ hasSelectedType ? title : '상담 유형을 선택해 주세요'
-            }}<template v-if="currentRoom"> #{{ currentRoom.conversationId }}</template>
+            }}<template v-if="selectedServerId"> #{{ selectedServerId }}</template>
           </h2>
         </div>
-        <span v-if="hasSelectedType" class="online">AI 상담 중</span>
+        <span v-if="hasSelectedType && !detailError" class="online">AI 상담 중</span>
       </header>
       <div ref="messageList" class="messages" aria-live="polite">
         <div ref="messageContent" class="message-content">
@@ -535,12 +541,18 @@ const send = async () => {
         </div>
       </div>
       <form v-if="hasSelectedType" class="chat-input" @submit.prevent="send">
-        <button type="button" aria-label="사진 첨부" @click="openPhotoPicker">사진</button
+        <button
+          type="button"
+          aria-label="사진 첨부"
+          :disabled="roomUnavailable"
+          @click="openPhotoPicker"
+        >
+          사진</button
         ><label class="sr-only" for="consult-message">상담 메시지</label
         ><input
           id="consult-message"
           v-model="input"
-          :readonly="creating"
+          :readonly="creating || roomUnavailable"
           :placeholder="
             mode === 'interaction'
               ? '두 의약품 이름을 입력하세요'
@@ -548,7 +560,9 @@ const send = async () => {
                 ? '사진과 함께 질문을 추가할 수 있어요'
                 : '증상이나 약 이름을 입력하세요'
           "
-        /><button class="send" type="submit" :disabled="creating || answering">전송</button>
+        /><button class="send" type="submit" :disabled="creating || answering || roomUnavailable">
+          전송
+        </button>
       </form>
     </section>
   </main>

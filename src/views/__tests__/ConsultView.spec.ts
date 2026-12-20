@@ -27,7 +27,7 @@ function historyResponse(id: number, entries: [string, string][]) {
   })
 }
 
-async function openConsult(url: string) {
+async function openConsult(url: string, showSidebar = false) {
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
@@ -41,7 +41,7 @@ async function openConsult(url: string) {
     global: {
       plugins: [router],
       // 상담방 생성 테스트에서는 사이드바를 대체해 목록 GET 요청을 분리한다.
-      stubs: { ConversationList: true },
+      stubs: { ConversationList: !showSidebar },
     },
   })
   await flushPromises()
@@ -374,4 +374,57 @@ it('작업 오류는 해당 답변에 표시하고 연결이 끊기면 상세를
   const currentStream = TestEventSource.connections.at(-1)!
   view.unmount()
   expect(currentStream.close).toHaveBeenCalledOnce()
+})
+
+it('방 전환과 뒤로 가기에서 목록·입력창을 유지하고 늦은 상세 응답을 무시한다', async () => {
+  let finishSecond!: (response: Response) => void
+  const listUrl = '/api/v1/ai/conversations'
+  const fetchMock = vi.fn((url: string | URL) => {
+    const path = new URL(url, window.location.origin).pathname
+    if (path === listUrl) {
+      return Promise.resolve(
+        Response.json({
+          items: [12, 13].map((conversationId) => ({
+            conversationId,
+            mode: 'SYMPTOM',
+            updatedAt: '2026-12-21T10:00:00Z',
+          })),
+          nextCursor: null,
+        }),
+      )
+    }
+    if (path === listUrl + '/12')
+      return Promise.resolve(historyResponse(12, [['USER', 'A방 질문']]))
+    if (path === listUrl + '/13')
+      return new Promise<Response>((resolve) => {
+        finishSecond = resolve
+      })
+    throw new Error('예상하지 않은 요청 ' + path)
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  const { router, view } = await openConsult('/consult?conversationId=12', true)
+  const sidebar = view.get('.conversation-list').element
+  const input = view.get('#consult-message').element
+  const second = view.get('.conversation-row[href$="conversationId=13"]')
+  await second.trigger('click')
+  await flushPromises()
+  expect(second.attributes('aria-current')).toBe('page')
+  expect(view.get('.conversation-list').element).toBe(sidebar)
+  expect(view.get('#consult-message').element).toBe(input)
+  expect(view.get('.send').attributes('disabled')).toBeDefined()
+  expect(view.get('.messages').text()).toContain('불러오는 중')
+  expect(view.text()).not.toContain('A방 질문')
+  await view.get('form').trigger('submit')
+  router.back()
+  await flushPromises()
+  finishSecond(historyResponse(13, [['USER', 'B방 질문']]))
+  await flushPromises()
+  expect(view.get('.conversation-row[aria-current="page"]').text()).toContain('#12')
+  expect(view.get('.message').text()).toBe('A방 질문')
+  expect(view.get('#consult-message').element).toBe(input)
+  expect(view.get('.send').attributes('disabled')).toBeUndefined()
+  expect(
+    fetchMock.mock.calls.map(([url]) => new URL(url, window.location.origin).pathname),
+  ).toEqual(expect.arrayContaining([listUrl, listUrl + '/12', listUrl + '/13']))
+  expect(fetchMock).toHaveBeenCalledTimes(4) // 목록 1회, 상세 A → B → A
 })
