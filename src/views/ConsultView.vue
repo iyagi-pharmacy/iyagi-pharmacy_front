@@ -87,11 +87,21 @@ let pendingCreation: AbortController | undefined
 type ConversationDetail = Awaited<ReturnType<typeof fetchConversationDetail>>
 
 function displayHistory(detail: ConversationDetail) {
-  messages.value = detail.messages.map((message) => ({
-    messageId: message.messageId,
-    from: message.role === 'USER' ? 'user' : 'ai',
-    text: message.text,
-  }))
+  // 상세 조회를 시작한 뒤 202가 도착할 수 있다. 저장 이력은 추가 전용이므로
+  // 먼저 표시한 서버 메시지도 ID로 병합하고 현재 방의 저장 순서를 유지한다.
+  const saved = new Map<number, ChatMessage>()
+  for (const row of messages.value) {
+    if (row.messageId !== undefined) saved.set(row.messageId, row)
+  }
+  for (const message of detail.messages) {
+    saved.set(message.messageId, {
+      messageId: message.messageId,
+      from: message.role === 'USER' ? 'user' : 'ai',
+      text: message.text,
+      cards: detail.results.filter((card) => card.messageId === message.messageId),
+    })
+  }
+  messages.value = [...saved.entries()].sort(([a], [b]) => a - b).map(([, row]) => row)
 }
 
 const replyNotice = ref('')
@@ -104,11 +114,12 @@ watch(currentId, (id, _, onCleanup) => {
   const stream = new EventSource(`/api/v1/ai/conversations/${encodeURIComponent(id)}/events`, {
     withCredentials: true,
   })
+  let disconnected = false
   let active = true
   let pendingRefresh: AbortController | undefined
 
   async function refresh() {
-    if (currentId.value !== id) return
+    if (!active || currentId.value !== id) return
     pendingRefresh?.abort()
     const controller = new AbortController()
     pendingRefresh = controller
@@ -116,7 +127,7 @@ watch(currentId, (id, _, onCleanup) => {
       const detail = await fetchConversationDetail(id, controller.signal)
       if (controller.signal.aborted || currentId.value !== id) return
       displayHistory(detail)
-      replyNotice.value = ''
+      if (!disconnected) replyNotice.value = ''
       await nextTick()
       chatEnd.value?.scrollIntoView?.({ behavior: 'smooth' })
     } catch {
@@ -128,7 +139,10 @@ watch(currentId, (id, _, onCleanup) => {
 
   // 연결 전이나 재연결 도중에 완료된 답변도 최신 이력에서 복원한다.
   refreshCurrentRoom = refresh
-  stream.addEventListener('open', refresh)
+  stream.addEventListener('open', () => {
+    disconnected = false
+    void refresh()
+  })
   function onReply(event: Event) {
     if (!active || currentId.value !== id) return
     if (event instanceof MessageEvent) receiveReplyEvent(jobs.value, event)
@@ -139,7 +153,13 @@ watch(currentId, (id, _, onCleanup) => {
   stream.addEventListener('error', (event) => {
     if (!active || currentId.value !== id) return
     if (event instanceof MessageEvent) onReply(event)
-    else replyNotice.value = '실시간 연결이 끊겼어요.'
+    else {
+      // 네트워크 오류에는 jobId가 없다. EventSource의 재연결을 유지하면서
+      // 끊긴 사이 이미 저장된 답변을 즉시 조회하고 open에서 다시 동기화한다.
+      disconnected = true
+      replyNotice.value = '실시간 연결이 끊겼어요.'
+      void refresh()
+    }
   })
   onCleanup(() => {
     active = false
