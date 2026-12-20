@@ -6,6 +6,12 @@ import {
   fetchConversationDetail,
   sendSymptomMessage,
 } from '../lib/conversations'
+import {
+  newReply,
+  receiveReplyEvent,
+  type StreamingReply,
+  type ReplyCard,
+} from '../lib/consultationStream'
 import FilePicker from '../components/FilePicker.vue'
 import { conversations, type ConsultationMessage, type ConsultationType } from '../data/mockData'
 import ConversationList from '../components/ConversationList.vue'
@@ -23,9 +29,43 @@ const greeting = (type: ConsultationType): ConsultationMessage => ({
 })
 const mode = ref<ConsultationType>('symptom')
 const currentId = ref('')
-type ChatMessage = ConsultationMessage & { messageId?: number }
+type ChatMessage = ConsultationMessage & {
+  messageId?: number
+  jobId?: number
+  cards?: ReplyCard[]
+  status?: StreamingReply['status']
+  error?: string
+}
 
 const messages = ref<ChatMessage[]>([])
+const jobs = ref(new Map<number, StreamingReply>())
+
+// 상세 API에는 jobId가 없다. 이 화면은 답변이 끝난 뒤 다음 질문을 받아
+// 저장된 사용자 메시지 바로 다음의 ASSISTANT를 해당 질문의 최종 답변으로 사용한다.
+const displayedMessages = computed(() => {
+  const rows: ChatMessage[] = []
+  const byQuestion = new Map<number, StreamingReply>()
+  for (const job of jobs.value.values()) {
+    // 재진입한 탭은 202 응답을 받지 않았다. 백엔드는 질문의 messageId로 jobId를 발급한다.
+    byQuestion.set(job.questionId ?? job.jobId, job)
+  }
+  for (let index = 0; index < messages.value.length; index++) {
+    const message = messages.value[index]!
+    rows.push(message)
+    if (message.from !== 'user' || message.messageId === undefined) continue
+    const job = byQuestion.get(message.messageId)
+    if (!job) continue
+    const saved = messages.value[index + 1]
+    if (saved?.from === 'ai' && saved.messageId !== undefined) {
+      rows.push({ ...saved, cards: saved.cards?.length ? saved.cards : job.cards })
+      index++
+    } else {
+      rows.push({ from: 'ai', ...job })
+    }
+  }
+  return rows
+})
+const answering = computed(() => displayedMessages.value.some((row) => row.status === 'streaming'))
 const input = ref(typeof route.query.q === 'string' ? route.query.q : '')
 const selectedPhoto = ref<File | null>(null)
 const chatEnd = ref<HTMLElement | null>(null)
@@ -64,6 +104,7 @@ watch(currentId, (id, _, onCleanup) => {
   const stream = new EventSource(`/api/v1/ai/conversations/${encodeURIComponent(id)}/events`, {
     withCredentials: true,
   })
+  let active = true
   let pendingRefresh: AbortController | undefined
 
   async function refresh() {
@@ -88,13 +129,21 @@ watch(currentId, (id, _, onCleanup) => {
   // 연결 전이나 재연결 도중에 완료된 답변도 최신 이력에서 복원한다.
   refreshCurrentRoom = refresh
   stream.addEventListener('open', refresh)
-  stream.addEventListener('done', refresh)
+  function onReply(event: Event) {
+    if (!active || currentId.value !== id) return
+    if (event instanceof MessageEvent) receiveReplyEvent(jobs.value, event)
+    if (event.type === 'done') void refresh()
+    void nextTick(() => chatEnd.value?.scrollIntoView?.({ block: 'nearest' }))
+  }
+  for (const name of ['delta', 'result', 'done']) stream.addEventListener(name, onReply)
   stream.addEventListener('error', (event) => {
-    if (currentId.value !== id) return
-    replyNotice.value =
-      event instanceof MessageEvent ? '답변 생성에 실패했어요.' : '실시간 연결이 끊겼어요.'
+    if (!active || currentId.value !== id) return
+    if (event instanceof MessageEvent) onReply(event)
+    else replyNotice.value = '실시간 연결이 끊겼어요.'
   })
   onCleanup(() => {
+    active = false
+    jobs.value.clear()
     stream.close()
     pendingRefresh?.abort()
     refreshCurrentRoom = undefined
@@ -211,7 +260,7 @@ const openPhotoPicker = async () => {
 }
 
 const send = async () => {
-  if (creating.value || !hasSelectedType.value) return
+  if (creating.value || answering.value || !hasSelectedType.value) return
 
   const text = input.value.trim()
   if (mode.value === 'photo' && !selectedPhoto.value) return
@@ -259,6 +308,9 @@ const send = async () => {
       if (!messages.value.some((item) => item.messageId === accepted.messageId)) {
         messages.value.push({ messageId: accepted.messageId, from: 'user', text: accepted.text })
       }
+      const reply = jobs.value.get(result.jobId) ?? newReply(result.jobId)
+      reply.questionId = accepted.messageId
+      jobs.value.set(result.jobId, reply)
       input.value = ''
       void refreshCurrentRoom?.()
       await nextTick()
@@ -398,8 +450,25 @@ const send = async () => {
             @change="onPhoto"
           />
         </div>
-        <article v-for="(item, index) in messages" :key="index" class="message" :class="item.from">
-          <p>{{ item.text }}</p>
+        <article
+          v-for="(item, index) in displayedMessages"
+          :key="item.messageId ?? (item.jobId ? 'job-' + item.jobId : 'demo-' + index)"
+          class="message"
+          :class="item.from"
+        >
+          <p v-if="item.text">{{ item.text }}</p>
+          <small v-if="item.status === 'streaming'" role="status">답변 작성 중…</small>
+          <small v-if="item.error" role="alert">{{ item.error }}</small>
+          <div v-for="(card, cardIndex) in item.cards" :key="cardIndex" class="result-card">
+            <strong>{{ card.title }}</strong
+            ><span>{{ card.description }}</span>
+            <a
+              v-if="card.sourceUrl && /^https?:\/\//i.test(card.sourceUrl)"
+              :href="card.sourceUrl"
+              >{{ card.sourceName || '출처 확인' }}</a
+            >
+            <span v-else-if="card.sourceName">{{ card.sourceName }}</span>
+          </div>
           <div v-if="item.card" class="result-card">
             <strong>{{
               item.card === 'photo' ? '식별 후보 · 타이레놀정 500mg' : '타이레놀정 500mg'
@@ -441,7 +510,7 @@ const send = async () => {
                 ? '사진과 함께 질문을 추가할 수 있어요'
                 : '증상이나 약 이름을 입력하세요'
           "
-        /><button class="send" type="submit" :disabled="creating">전송</button>
+        /><button class="send" type="submit" :disabled="creating || answering">전송</button>
       </form>
     </section>
   </main>

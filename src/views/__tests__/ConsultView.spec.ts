@@ -89,12 +89,19 @@ it('생성 실패 후 입력을 유지하고 재시도에서 받은 ID로 이동
     .mockResolvedValueOnce(csrfResponse())
     .mockResolvedValueOnce(acceptedMessageResponse(1, '수정한 질문'))
     .mockResolvedValueOnce(historyResponse(12, [['USER', '수정한 질문']]))
-    // 같은 방에 후속 질문 접수
-    .mockResolvedValueOnce(csrfResponse())
-    .mockResolvedValueOnce(acceptedMessageResponse(2, '후속 질문'))
     .mockResolvedValueOnce(
       historyResponse(12, [
         ['USER', '수정한 질문'],
+        ['ASSISTANT', '첫 답변'],
+      ]),
+    )
+    // 같은 방에 후속 질문 접수
+    .mockResolvedValueOnce(csrfResponse())
+    .mockResolvedValueOnce(acceptedMessageResponse(3, '후속 질문'))
+    .mockResolvedValueOnce(
+      historyResponse(12, [
+        ['USER', '수정한 질문'],
+        ['ASSISTANT', '첫 답변'],
         ['USER', '후속 질문'],
       ]),
     )
@@ -119,6 +126,10 @@ it('생성 실패 후 입력을 유지하고 재시도에서 받은 ID로 이동
   expect(input.element.value).toBe('')
   expect(view.findAll('.message.user').map((message) => message.text())).toEqual(['수정한 질문'])
 
+  TestEventSource.connections[0]!.dispatchEvent(
+    new MessageEvent('done', { data: JSON.stringify({ jobId: 1 }) }),
+  )
+  await flushPromises()
   await input.setValue('후속 질문')
   await view.get('form').trigger('submit')
   await flushPromises() // 메시지 접수와 말풍선 반영까지 기다린다.
