@@ -6,6 +6,7 @@ import { createPinia } from 'pinia'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { loadKakaoMaps } from '@/lib/kakaoMaps'
+import { getEffectiveOpeningStatus, normalizePharmacyDetailOpeningStatus } from '@/lib/pharmacySearch'
 import { useAuthStore } from '@/stores/auth'
 import PharmacyMapView from '@/views/PharmacyMapView.vue'
 import HomeView from '@/views/HomeView.vue'
@@ -27,6 +28,29 @@ const partner = {
   todayOpeningHours: { opensAt: '08:30', closesAt: '19:00' },
   openingStatus: 'OPEN',
 }
+
+describe('약국 영업 상태 보정', () => {
+  it('목록의 제휴 약국이 오늘 운영시간 없이 미확인으로 오면 영업 종료로 처리한다', () => {
+    expect(getEffectiveOpeningStatus({
+      ...partner,
+      todayOpeningHours:null,
+      openingStatus:'UNKNOWN',
+    })).toBe('CLOSED')
+  })
+
+  it('운영시간 자료는 있지만 오늘 요일이 빠졌으면 영업 종료로 처리한다', () => {
+    const detail = normalizePharmacyDetailOpeningStatus({
+      ...partner,
+      externalId:'ext-42',
+      address:'서울 영등포구',
+      phone:'02-123-4567',
+      todayOpeningHours:null,
+      openingStatus:'UNKNOWN',
+      openingHours:{ 8:{ opensAt:'10:00', closesAt:'14:00' } },
+    })
+    expect(detail.openingStatus).toBe('CLOSED')
+  })
+})
 
 async function mountHome(
   regionCode: string,
@@ -344,6 +368,7 @@ describe('메인 약국 지도', () => {
       expect.objectContaining({ credentials: 'include' }),
     )
     expect(detail.text()).toContain('공휴일10:00–14:00')
+    expect(detail.text()).toContain('월요일휴무')
     expect(detail.text()).toContain('서울 영등포구')
     expect(detail.get('a[href^="tel:"]').text()).toBe('02-123-4567')
     expect(detail.get('h1').text()).toBe('정약국')

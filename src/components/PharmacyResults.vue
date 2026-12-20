@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { openingStatusLabels, pharmacyDetailRoute, type MapPharmacy } from '../lib/pharmacySearch'
+import { getEffectiveOpeningStatus, openingStatusLabels, pharmacyDetailRoute, type MapPharmacy } from '../lib/pharmacySearch'
 
 const props = defineProps<{
   items: MapPharmacy[]
@@ -31,14 +31,15 @@ const numbers = computed(() => {
               ><span v-if="item.partnershipApproved" class="badge">제휴 약국</span>
             </div>
             <div class="hours">
-              <span class="status" :data-status="item.openingStatus">{{
-                openingStatusLabels[item.openingStatus]
+              <span class="status" :data-status="getEffectiveOpeningStatus(item)">{{
+                openingStatusLabels[getEffectiveOpeningStatus(item)]
               }}</span>
               <span v-if="item.todayOpeningHours"
                 >오늘 {{ item.todayOpeningHours.opensAt }}–{{
                   item.todayOpeningHours.closesAt
                 }}</span
               >
+              <span v-else-if="getEffectiveOpeningStatus(item) === 'CLOSED'">오늘 휴무</span>
               <span v-else>운영시간 정보 없음</span>
             </div>
           </div>

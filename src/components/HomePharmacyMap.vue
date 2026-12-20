@@ -6,6 +6,7 @@ import MapDropdown from './MapDropdown.vue'
 import { getDistricts, getProvinces, type RegionOption } from '../lib/regions'
 import {
   getPharmacyMarkerStyle,
+  getEffectiveOpeningStatus,
   lastPharmacyPage,
   openingStatusLabels,
   pharmacyMarkerStyles,
@@ -70,7 +71,7 @@ const pharmacyOptions = computed(() =>
     code: pharmacy.externalId,
     name: pharmacy.name,
     detail: pharmacy.partnershipApproved ? '승인된 제휴 약국' : '일반 약국',
-    status: openingStatusLabels[pharmacy.openingStatus],
+    status: openingStatusLabels[getEffectiveOpeningStatus(pharmacy)],
     color: getPharmacyMarkerStyle(pharmacy).color,
   })),
 )
@@ -272,8 +273,8 @@ onUnmounted(() => {
           <span :class="{ partnered: selectedPharmacy.partnershipApproved }">
             {{ selectedPharmacy.partnershipApproved ? '승인된 제휴 약국' : '일반 약국' }}
           </span>
-          <span :data-opening-status="selectedPharmacy.openingStatus">
-            {{ openingStatusLabels[selectedPharmacy.openingStatus] }}
+          <span :data-opening-status="getEffectiveOpeningStatus(selectedPharmacy)">
+            {{ openingStatusLabels[getEffectiveOpeningStatus(selectedPharmacy)] }}
           </span>
         </div>
         <p v-if="selectedPharmacy.todayOpeningHours">
@@ -281,6 +282,7 @@ onUnmounted(() => {
             selectedPharmacy.todayOpeningHours.closesAt
           }}
         </p>
+        <p v-else-if="getEffectiveOpeningStatus(selectedPharmacy) === 'CLOSED'">오늘 휴무</p>
         <p v-else>운영시간 정보 없음</p>
         <small>영업 상태는 등록된 운영시간 기준이에요.</small>
         <div class="map-pharmacy-actions">
