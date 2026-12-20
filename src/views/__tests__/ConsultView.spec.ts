@@ -244,3 +244,29 @@ it('방을 이동하면 이전 구독과 진행 중인 답변 조회를 정리�
   await flushPromises()
   expect(view.findAll('.message').map((item) => item.text())).toEqual(['다른 방 질문'])
 })
+
+it('질문 접수가 실패하면 입력을 유지하고 같은 방에 다시 전송한다', async () => {
+  const fetchMock = vi
+    .fn()
+    .mockResolvedValueOnce(historyResponse(12, []))
+    .mockResolvedValueOnce(csrfResponse())
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValueOnce(csrfResponse())
+    .mockResolvedValueOnce(acceptedMessageResponse(1, '재시도 질문'))
+    .mockResolvedValueOnce(historyResponse(12, [['USER', '재시도 질문']]))
+  vi.stubGlobal('fetch', fetchMock)
+  const { view } = await openConsult('/consult?conversationId=12')
+  const input = view.get<HTMLInputElement>('#consult-message')
+  await input.setValue('재시도 질문')
+  await view.get('form').trigger('submit')
+  await flushPromises()
+  expect(input.element.value).toBe('재시도 질문')
+  expect(view.findAll('.message.user')).toHaveLength(0)
+  await view.get('[role="alert"] button').trigger('click')
+  await flushPromises()
+  expect(input.element.value).toBe('')
+  expect(view.findAll('.message.user').map((item) => item.text())).toEqual(['재시도 질문'])
+  expect(
+    fetchMock.mock.calls.filter(([url]) => url === '/api/v1/ai/conversations/12/messages'),
+  ).toHaveLength(2)
+})
