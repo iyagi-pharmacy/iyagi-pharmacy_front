@@ -55,6 +55,7 @@ watch([filter, retry], async ([status], _previous, onCleanup) => {
     <p class="eyebrow">내 예약</p>
     <h1 class="page-title">내 약국 예약</h1>
     <p class="page-lead">신청한 픽업 예약의 진행 상태와 지난 기록을 확인하세요.</p>
+    <RouterLink class="btn btn--secondary chat-list-link" :to="{ name: 'pickup-chat-rooms' }">예약 채팅</RouterLink>
     <div class="filters" role="group" aria-label="예약 상태 필터">
       <button v-for="item in filters" :key="item.value" :class="{ active:filter === item.value }" @click="filter = item.value">{{ item.label }}</button>
     </div>
@@ -96,6 +97,7 @@ watch([filter, retry], async ([status], _previous, onCleanup) => {
 </template>
 
 <style scoped>
+.chat-list-link { margin-top: 14px; }
 .filters { display: flex; flex-wrap: wrap; gap: 8px; margin: 34px 0 18px; }
 .filters button { min-height: 38px; padding: 0 15px; border: 1px solid var(--border); border-radius: 8px; background: var(--raised); font-weight: 700; }
 .filters button.active { border-color: var(--brand); background: var(--brand); color: white; }

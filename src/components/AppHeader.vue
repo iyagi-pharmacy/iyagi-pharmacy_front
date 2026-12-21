@@ -85,6 +85,7 @@ onUnmounted(() => document.removeEventListener('pointerdown', closeOnOutsideClic
         <RouterLink to="/medications">내 약</RouterLink>
         <RouterLink to="/pharmacies">약국 지도</RouterLink>
         <RouterLink to="/reservations">내 예약</RouterLink>
+        <RouterLink v-if="!isAdmin" to="/chat">예약 채팅</RouterLink>
       </nav>
       <div v-if="!isLoggedIn" class="guest-actions">
         <RouterLink class="signup-link" to="/signup">회원가입</RouterLink>

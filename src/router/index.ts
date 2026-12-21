@@ -44,8 +44,9 @@ const router = createRouter({
     { path: '/staff/login', redirect: '/login' },
     { path: '/staff', name: 'staff', component: () => import('../views/StaffView.vue'), meta: { roles: ['PHARMACY_STAFF'] } },
     { path: '/staff/reservations/:id', name: 'staff-reservation', component: () => import('../views/StaffReservationView.vue'), meta: { roles: ['PHARMACY_STAFF'] } },
+    { path: '/chat', name: 'pickup-chat-rooms', component: () => import('../views/PickupChatRoomsView.vue'), meta: { roles: ['CONSUMER', 'PHARMACY_STAFF'] } },
     { path: '/staff/chat/:id', name: 'staff-chat', component: () => import('../views/ChatView.vue'), meta: { roles: ['PHARMACY_STAFF'] } },
-    { path: '/chat/:id', name: 'chat', component: () => import('../views/ChatView.vue') },
+    { path: '/chat/:id', name: 'chat', component: () => import('../views/ChatView.vue'), meta: { roles: ['CONSUMER'] } },
     { path: '/:pathMatch(.*)*', redirect: '/' },
   ],
 })

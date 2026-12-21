@@ -85,6 +85,7 @@ onUnmounted(()=>{window.removeEventListener('keydown',handleEscape);document.bod
     <p class="eyebrow">{{ auth.user?.nickname || '약국' }} 담당자</p>
     <h1 class="page-title">예약 업무</h1>
     <p class="page-lead">소속 약국에 접수된 처방전을 확인하고 픽업 가능 여부를 처리하세요.</p>
+    <RouterLink class="btn btn--secondary" :to="{ name: 'pickup-chat-rooms' }">예약 채팅</RouterLink>
     <div class="filter-section">
       <div class="filter-heading"><strong>예약 상태</strong><span>상태별로 예약 업무를 확인하세요</span></div>
       <div class="staff-filters" role="group" aria-label="예약 상태 필터">

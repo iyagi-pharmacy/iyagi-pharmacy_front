@@ -257,3 +257,15 @@ export function pickupReservationStatusLabel(
   }
   return { PENDING_CONFIRMATION: '확인 대기', CONFIRMED: '예약 확정', COMPLETED: '수령 완료', REJECTED: '거절됨' }[status]
 }
+
+export async function updateStaffPickupRequestMemo(reservationId: number, requestMemo: string, signal?: AbortSignal) {
+  const csrfToken = await getCsrfToken(signal)
+  const response = await fetch(`/api/staff/pickup-reservations/${reservationId}/request-memo`, {
+    method: 'PATCH',
+    credentials: 'include',
+    signal,
+    headers: { 'X-XSRF-TOKEN': csrfToken, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ requestMemo }),
+  })
+  return readEnvelope<{ requestMemo: string | null }>(response)
+}
