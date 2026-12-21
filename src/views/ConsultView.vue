@@ -13,6 +13,7 @@ import {
   type StreamingReply,
   type ReplyCard,
 } from '../lib/consultationStream'
+import { formatConsultationText } from '../lib/consultationText'
 import FilePicker from '../components/FilePicker.vue'
 import { conversations, type ConsultationMessage, type ConsultationType } from '../data/mockData'
 import ConversationList from '../components/ConversationList.vue'
@@ -533,12 +534,12 @@ const send = async () => {
             class="message"
             :class="item.from"
           >
-            <p v-if="item.text">{{ item.text }}</p>
+            <p v-if="item.text">{{ item.from === 'ai' ? formatConsultationText(item.text) : item.text }}</p>
             <small v-if="item.status === 'streaming'" role="status">답변 작성 중…</small>
             <small v-if="item.error" role="alert">{{ item.error }}</small>
             <div v-for="(card, cardIndex) in item.cards" :key="cardIndex" class="result-card">
               <strong>{{ card.title }}</strong
-              ><span>{{ card.description }}</span>
+              ><span>{{ formatConsultationText(card.description) }}</span>
               <a
                 v-if="card.sourceUrl && /^https?:\/\//i.test(card.sourceUrl)"
                 :href="card.sourceUrl"
@@ -731,6 +732,12 @@ const send = async () => {
 .message.ai {
   align-self: flex-start;
 }
+/* 스트리밍 답변과 복원한 답변 모두 같은 문단 간격으로 표시한다. */
+.message.ai > p,
+.result-card > span {
+  white-space: pre-line;
+  line-height: 1.65;
+}
 .result-card {
   display: grid;
   gap: 8px;
@@ -759,6 +766,10 @@ const send = async () => {
 }
 .result-card dd {
   margin: 0;
+}
+.result-card > a,
+.result-card > span + span {
+  margin-top: 0.5em;
 }
 .result-card a {
   font-weight: 700;
