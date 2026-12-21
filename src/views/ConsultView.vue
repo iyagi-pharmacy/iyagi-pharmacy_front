@@ -31,6 +31,7 @@ const greeting = (type: ConsultationType): ConsultationMessage => ({
 const mode = ref<ConsultationType>('symptom')
 const currentId = ref('')
 type ChatMessage = ConsultationMessage & {
+  replyErrorCode?: string | null
   messageId?: number
   jobId?: number
   cards?: ReplyCard[]
@@ -67,6 +68,9 @@ const displayedMessages = computed(() => {
     const saved = savedReplies.get(jobId)
     if (saved) {
       rows.push({ ...saved, cards: saved.cards?.length ? saved.cards : job?.cards })
+    } else if (message.replyErrorCode === 'AI_JOB_FAILED') {
+      // 스트림이 끊긴 동안 실패한 작업도 저장된 질문 상태로 복원한다.
+      rows.push({ from: 'ai', jobId, text: '', status: 'error', error: '요청을 처리하지 못했습니다.' })
     } else if (job) {
       rows.push({ from: 'ai', ...job })
     }
@@ -131,6 +135,7 @@ function displayHistory(detail: ConversationDetail) {
   for (const message of detail.messages) {
     saved.set(message.messageId, {
       messageId: message.messageId,
+      replyErrorCode: message.replyErrorCode,
       jobId: message.jobId ?? undefined,
       from: message.role === 'USER' ? 'user' : 'ai',
       text: message.text,
@@ -141,7 +146,24 @@ function displayHistory(detail: ConversationDetail) {
 }
 
 const replyNotice = ref('')
-let refreshCurrentRoom: (() => Promise<void>) | undefined
+let refreshCurrentRoom: ((background?: boolean) => Promise<void>) | undefined
+
+// SSE 완료 이벤트가 누락돼도, 답변 대기 중에만 저장 이력을 확인해 입력창을 다시 연다.
+watch([answering, currentId], ([waiting, id], _, onCleanup) => {
+  if (!waiting || !id) return
+  let active = true
+  async function checkHistory() {
+    await refreshCurrentRoom?.(true)
+    if (active && answering.value && currentId.value === id) {
+      timer = window.setTimeout(checkHistory, 5000)
+    }
+  }
+  let timer = window.setTimeout(checkHistory, 5000)
+  onCleanup(() => {
+    active = false
+    window.clearTimeout(timer)
+  })
+})
 
 watch(currentId, (id, _, onCleanup) => {
   replyNotice.value = ''
@@ -154,8 +176,9 @@ watch(currentId, (id, _, onCleanup) => {
   let active = true
   let pendingRefresh: AbortController | undefined
 
-  async function refresh() {
+  async function refresh(background = false) {
     if (!active || currentId.value !== id) return
+    if (background && pendingRefresh) return
     pendingRefresh?.abort()
     const controller = new AbortController()
     pendingRefresh = controller
@@ -168,6 +191,8 @@ watch(currentId, (id, _, onCleanup) => {
       if (!controller.signal.aborted && currentId.value === id) {
         replyNotice.value = '대화를 갱신하지 못했어요.'
       }
+    } finally {
+      if (pendingRefresh === controller) pendingRefresh = undefined
     }
   }
 
