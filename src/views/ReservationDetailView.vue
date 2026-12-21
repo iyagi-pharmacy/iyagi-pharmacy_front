@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
+import PickupClosedChatLink from '../components/PickupClosedChatLink.vue'
 import PickupCancelAction from '../components/PickupCancelAction.vue'
 import PickupRejectionDetails from '../components/PickupRejectionDetails.vue'
 import StatusBadge from '../components/StatusBadge.vue'
@@ -33,7 +34,7 @@ const paymentStatusLabel = computed(() => {
   return { READY: '결제 준비', PAID: '결제 완료', FAILED: '결제 실패', REFUNDED: '환불 완료' }[status]
 })
 const canChat = computed(() =>
-  reservation.value?.status === 'CONFIRMED' || reservation.value?.status === 'COMPLETED',
+  reservation.value?.status === 'CONFIRMED',
 )
 
 function formatDateTime(value: string | null | undefined) {
@@ -133,6 +134,9 @@ watch(
               <dt>결제 상태</dt>
               <dd><span class="payment-status">{{ paymentStatusLabel }}</span></dd>
             </div>
+            <div v-if="reservation.status === 'COMPLETED' && reservation.additionalPaymentAmount != null">
+              <dt>현장 결제 금액</dt><dd>{{ reservation.additionalPaymentAmount.toLocaleString('ko-KR') }}원</dd>
+            </div>
             <div><dt>결제수단</dt><dd>카카오페이</dd></div>
           </dl>
           <dl class="request-note">
@@ -149,6 +153,7 @@ watch(
         <PickupCancelAction :key="reservation.reservationId" :reservation="reservation" audience="consumer" :refresh="getPickupReservation"
           @cancelled="applyCancellation" @refreshed="reservation = $event" @notice="cancellationNotice = $event" />
         <RouterLink v-if="canChat" class="btn btn--secondary" :to="`/chat/${reservation.reservationId}`">약국과 채팅</RouterLink>
+        <PickupClosedChatLink v-else-if="reservation.status === 'CANCELLED' || reservation.status === 'COMPLETED'" :reservation-id="reservation.reservationId" />
         <RouterLink class="btn btn--secondary" to="/reservations">예약 목록으로</RouterLink>
       </div>
     </template>

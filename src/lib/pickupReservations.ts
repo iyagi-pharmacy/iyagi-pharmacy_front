@@ -18,6 +18,7 @@ export interface PickupRejectionFields {
 }
 
 export interface PickupReservationDetail extends PickupRejectionFields {
+  additionalPaymentAmount?: number | null
   reservationId: number
   reservationNumber: string
   status: PickupReservationStatus
@@ -39,6 +40,7 @@ export interface PickupReservationDetail extends PickupRejectionFields {
 }
 
 export interface PickupReservationListItem extends PickupRejectionFields {
+  additionalPaymentAmount?: number | null
   reservationId: number
   reservationNumber: string
   pharmacyId: number
@@ -53,6 +55,7 @@ export interface PickupReservationListItem extends PickupRejectionFields {
 }
 
 export interface StaffPickupReservationListItem extends PickupRejectionFields {
+  additionalPaymentAmount?: number | null
   reservationId: number
   reservationNumber: string
   consumerId: number
@@ -256,4 +259,16 @@ export function pickupReservationStatusLabel(
     return '예약 취소됨'
   }
   return { PENDING_CONFIRMATION: '확인 대기', CONFIRMED: '예약 확정', COMPLETED: '수령 완료', REJECTED: '거절됨' }[status]
+}
+
+export async function updateStaffPickupRequestMemo(reservationId: number, requestMemo: string, signal?: AbortSignal) {
+  const csrfToken = await getCsrfToken(signal)
+  const response = await fetch(`/api/staff/pickup-reservations/${reservationId}/request-memo`, {
+    method: 'PATCH',
+    credentials: 'include',
+    signal,
+    headers: { 'X-XSRF-TOKEN': csrfToken, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ requestMemo }),
+  })
+  return readEnvelope<{ requestMemo: string | null }>(response)
 }
