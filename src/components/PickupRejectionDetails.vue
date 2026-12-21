@@ -4,6 +4,8 @@ import type { PickupRejectionFields } from '../lib/pickupReservations'
 
 const props = defineProps<{
   reservation: PickupRejectionFields
+  cancelled?: boolean
+  consumerView?: boolean
   formatDateTime: (value: string | null | undefined) => string
 }>()
 
@@ -29,12 +31,17 @@ const refundMessage = computed(() => {
 
 <template>
   <section class="rejection-details">
-    <h2>예약 거절 정보</h2>
+    <h2>{{ cancelled ? '예약 취소 정보' : '예약 거절 정보' }}</h2>
+    <p v-if="consumerView && reservation.cancelledBy === 'PHARMACY_STAFF'">약국 사정으로 예약이 취소되었습니다.</p>
     <div class="rejection-content" :class="{ 'has-refund': refundMessage }">
       <dl class="reason-card">
-        <dt>거절 사유</dt>
-        <dd class="reason">{{ reservation.statusReason || '거절 사유 정보 없음' }}</dd>
-        <dt class="rejection-date">거절 시각</dt>
+        <template v-if="cancelled">
+          <dt>취소 주체</dt>
+          <dd>{{ reservation.cancelledBy === 'CONSUMER' ? '고객' : reservation.cancelledBy === 'PHARMACY_STAFF' ? '약국' : '정보 없음' }}</dd>
+        </template>
+        <dt>{{ cancelled ? '취소 사유' : '거절 사유' }}</dt>
+        <dd class="reason">{{ reservation.statusReason || (cancelled ? '취소 사유 정보 없음' : '거절 사유 정보 없음') }}</dd>
+        <dt class="rejection-date">{{ cancelled ? '취소 일시' : '거절 시각' }}</dt>
         <dd>{{ formatDateTime(reservation.closedAt) }}</dd>
       </dl>
       <div v-if="refundMessage" class="refund-card" :class="`refund-card--${refundMessage.tone}`">

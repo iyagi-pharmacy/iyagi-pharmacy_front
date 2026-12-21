@@ -8,6 +8,7 @@ export type PickupReservationStatus =
 export type PickupPaymentStatus = 'READY' | 'PAID' | 'FAILED' | 'REFUNDED'
 
 export interface PickupRejectionFields {
+  cancelledBy?: 'CONSUMER' | 'PHARMACY_STAFF' | null
   statusReason?: string | null
   closedAt?: string | null
   paymentStatus?: PickupPaymentStatus
@@ -192,9 +193,9 @@ async function getCsrfToken(signal?: AbortSignal) {
   return body.data.token
 }
 
-async function postStaffAction<T>(reservationId: number, action: 'confirm' | 'complete' | 'reject', body?: object, signal?: AbortSignal) {
+async function postReservationAction<T>(reservationId: number, action: 'confirm' | 'complete' | 'reject' | 'cancel', body?: object, signal?: AbortSignal, audience: 'consumer' | 'staff' = 'staff') {
   const csrfToken = await getCsrfToken(signal)
-  const response = await fetch(`/api/staff/pickup-reservations/${reservationId}/${action}`, {
+  const response = await fetch(`/api/${audience === 'staff' ? 'staff/' : ''}pickup-reservations/${reservationId}/${action}`, {
     method: 'POST',
     credentials: 'include',
     ...(signal ? { signal } : {}),
@@ -208,7 +209,7 @@ async function postStaffAction<T>(reservationId: number, action: 'confirm' | 'co
 }
 
 export function confirmStaffPickupReservation(reservationId: number) {
-  return postStaffAction<{
+  return postReservationAction<{
     reservationId: number
     status: 'CONFIRMED'
     confirmedAt: string
@@ -217,7 +218,7 @@ export function confirmStaffPickupReservation(reservationId: number) {
 }
 
 export function completeStaffPickupReservation(reservationId: number, additionalPaymentAmount: number) {
-  return postStaffAction<{
+  return postReservationAction<{
     reservationId: number
     status: 'COMPLETED'
     additionalPaymentAmount: number
@@ -226,8 +227,33 @@ export function completeStaffPickupReservation(reservationId: number, additional
 }
 
 export function rejectStaffPickupReservation(reservationId: number, statusReason: string, signal?: AbortSignal) {
-  return postStaffAction<PickupRejectionFields & {
+  return postReservationAction<PickupRejectionFields & {
     reservationId: number
     status: 'REJECTED'
   }>(reservationId, 'reject', { statusReason }, signal)
+}
+
+
+export type PickupCancellationResult = PickupRejectionFields & {
+  reservationId: number
+  status: 'CANCELLED'
+}
+
+export function cancelPickupReservation(
+  reservationId: number, statusReason: string, audience: 'consumer' | 'staff', signal?: AbortSignal,
+) {
+  return postReservationAction<PickupCancellationResult>(reservationId, 'cancel', { statusReason }, signal, audience)
+}
+
+export function pickupReservationStatusLabel(
+  status: PickupReservationStatus,
+  cancelledBy?: PickupRejectionFields['cancelledBy'],
+  audience: 'consumer' | 'staff' = 'consumer',
+) {
+  if (status === 'CANCELLED') {
+    if (audience === 'staff' && cancelledBy === 'CONSUMER') return '고객 취소'
+    if (audience === 'consumer' && cancelledBy === 'PHARMACY_STAFF') return '약국 취소'
+    return '예약 취소됨'
+  }
+  return { PENDING_CONFIRMATION: '확인 대기', CONFIRMED: '예약 확정', COMPLETED: '수령 완료', REJECTED: '거절됨' }[status]
 }

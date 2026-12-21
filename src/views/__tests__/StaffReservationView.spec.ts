@@ -28,6 +28,7 @@ async function mountDetail() {
     routes: [
       { path: '/staff/reservations/:id', component: StaffReservationView },
       { path: '/staff', component: { template: '<div />' } },
+      { path: '/staff/chat/:id', component: { template: '<div />' } },
     ],
   })
   await router.push('/staff/reservations/8')
@@ -104,5 +105,35 @@ it.each(['conflict', 'network'])('%s 오류 뒤 예약을 재조회한다', asyn
     expect(wrapper.get('textarea').element.value).toBe('재고 부족')
     expect(wrapper.get('button[type=submit]').attributes('disabled')).toBeUndefined()
   }
+  wrapper.unmount()
+})
+
+
+it('담당자는 확정된 예약을 취소할 수 있고 이후 처방전과 수령 완료 동작이 사라진다', async () => {
+  const confirmed = { ...detail, status: 'CONFIRMED' }
+  const cancelled = {
+    reservationId: 8, status: 'CANCELLED', cancelledBy: 'PHARMACY_STAFF',
+    statusReason: '수급 문제', refundStatus: 'COMPLETED', refundAmount: 5000,
+  }
+  const fetchMock = vi.spyOn(globalThis, 'fetch')
+    .mockResolvedValueOnce(Response.json({ success: true, data: confirmed }))
+    .mockResolvedValueOnce(Response.json({ success: true, data: { token: 'csrf' } }))
+    .mockResolvedValueOnce(Response.json({ success: true, data: cancelled }))
+    .mockResolvedValueOnce(Response.json({ success: true, data: { ...detail, ...cancelled } }))
+  const wrapper = await mountDetail()
+  expect(wrapper.find('.rejection-button').exists()).toBe(false)
+  await wrapper.get('.cancel-trigger').trigger('click')
+  await wrapper.get('textarea').setValue('수급 문제')
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+
+  expect(fetchMock).toHaveBeenCalledWith(`${url}/cancel`, expect.objectContaining({
+    body: JSON.stringify({ statusReason: '수급 문제' }),
+  }))
+  expect(wrapper.text()).toContain('예약 취소됨')
+  expect(wrapper.text()).toContain('수급 문제')
+  expect(wrapper.text()).toContain('환불 완료')
+  expect(wrapper.text()).not.toContain('픽업 완료 처리')
+  expect(wrapper.text()).not.toContain('처방전 확인')
   wrapper.unmount()
 })

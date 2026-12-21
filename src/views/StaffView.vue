@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import StatusBadge from '../components/StatusBadge.vue'
-import { getStaffPickupReservations, type PickupReservationStatus, type StaffPickupReservationListItem } from '../lib/pickupReservations'
+import { getStaffPickupReservations, pickupReservationStatusLabel, type PickupReservationStatus, type StaffPickupReservationListItem } from '../lib/pickupReservations'
 import { terminateStaffPartnership } from '../lib/staffPartnership'
 import { useAuthStore } from '../stores/auth'
 
@@ -24,6 +24,7 @@ const staffFilters: { value:'ALL'|PickupReservationStatus; label:string }[] = [
   { value:'CONFIRMED', label:'예약 확정' },
   { value:'COMPLETED', label:'수령 완료' },
   { value:'REJECTED', label:'거절됨' },
+  { value:'CANCELLED', label:'예약 취소' },
 ]
 const terminating = ref(false)
 const terminationError = ref('')
@@ -34,9 +35,6 @@ function uiStatus(status: PickupReservationStatus) {
   if (status === 'CONFIRMED') return 'confirmed' as const
   if (status === 'COMPLETED') return 'completed' as const
   return 'failed' as const
-}
-function statusLabel(status: PickupReservationStatus) {
-  return { PENDING_CONFIRMATION:'확인 대기', CONFIRMED:'예약 확정', COMPLETED:'수령 완료', CANCELLED:'예약 취소', REJECTED:'거절됨' }[status]
 }
 function formatDateTime(value: string) {
   const date = new Date(value)
@@ -102,11 +100,11 @@ onUnmounted(()=>{window.removeEventListener('keydown',handleEscape);document.bod
       <section class="panel reservation-table">
         <div class="table-head"><strong>예약번호</strong><strong>신청자</strong><strong>방문 시간</strong><strong>상태</strong></div>
         <button v-for="item in reservations" :key="item.reservationId" :class="{selected:selectedId===item.reservationId}" @click="selectedId=item.reservationId">
-          <strong>{{ item.reservationNumber }}</strong><span>{{ item.consumerName }}</span><span>{{ formatDateTime(item.pickupAt) }}</span><StatusBadge :status="uiStatus(item.status)" :label="statusLabel(item.status)" />
+          <strong>{{ item.reservationNumber }}</strong><span>{{ item.consumerName }}</span><span>{{ formatDateTime(item.pickupAt) }}</span><StatusBadge :status="uiStatus(item.status)" :label="pickupReservationStatusLabel(item.status, item.cancelledBy, 'staff')" />
         </button>
       </section>
       <aside v-if="selected" class="panel staff-detail">
-        <StatusBadge :status="uiStatus(selected.status)" :label="statusLabel(selected.status)" />
+        <StatusBadge :status="uiStatus(selected.status)" :label="pickupReservationStatusLabel(selected.status, selected.cancelledBy, 'staff')" />
         <h2>{{ selected.consumerName }} · {{ selected.reservationNumber }}</h2>
         <p>{{ formatDateTime(selected.pickupAt) }}</p>
         <dl><div><dt>처방전</dt><dd>{{ selected.prescriptionFileName }}</dd></div><div><dt>예약금</dt><dd>{{ selected.paymentAmount.toLocaleString() }}원 · {{ selected.paymentStatus === 'PAID' ? '결제 완료' : selected.paymentStatus }}</dd></div></dl>
