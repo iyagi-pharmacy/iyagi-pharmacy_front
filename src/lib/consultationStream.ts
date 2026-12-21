@@ -1,9 +1,10 @@
 // SSE 1개는 상담방 전체를 구독한다. 이벤트의 jobId는 그 방 안에서만 고유하다.
 export interface ReplyCard {
+  productId?: number | null
   title: string
   description: string
-  sourceName?: string
-  sourceUrl?: string
+  sourceName?: string | null
+  sourceUrl?: string | null
 }
 
 export interface StreamingReply {
@@ -24,10 +25,13 @@ function isCard(value: unknown): value is ReplyCard {
   return (
     'title' in value &&
     typeof value.title === 'string' &&
+    (!('productId' in value) || value.productId === null || typeof value.productId === 'number') &&
     'description' in value &&
     typeof value.description === 'string' &&
-    (!('sourceName' in value) || typeof value.sourceName === 'string') &&
-    (!('sourceUrl' in value) || typeof value.sourceUrl === 'string')
+    (!('sourceName' in value) ||
+      value.sourceName === null ||
+      typeof value.sourceName === 'string') &&
+    (!('sourceUrl' in value) || value.sourceUrl === null || typeof value.sourceUrl === 'string')
   )
 }
 

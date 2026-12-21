@@ -13,6 +13,7 @@ import {
   type StreamingReply,
   type ReplyCard,
 } from '../lib/consultationStream'
+import { formatConsultationText } from '../lib/consultationText'
 import FilePicker from '../components/FilePicker.vue'
 import { conversations, type ConsultationMessage, type ConsultationType } from '../data/mockData'
 import ConversationList from '../components/ConversationList.vue'
@@ -31,6 +32,7 @@ const greeting = (type: ConsultationType): ConsultationMessage => ({
 const mode = ref<ConsultationType>('symptom')
 const currentId = ref('')
 type ChatMessage = ConsultationMessage & {
+  replyErrorCode?: string | null
   messageId?: number
   jobId?: number
   cards?: ReplyCard[]
@@ -67,6 +69,15 @@ const displayedMessages = computed(() => {
     const saved = savedReplies.get(jobId)
     if (saved) {
       rows.push({ ...saved, cards: saved.cards?.length ? saved.cards : job?.cards })
+    } else if (message.replyErrorCode === 'AI_JOB_FAILED') {
+      // 스트림이 끊긴 동안 실패한 작업도 저장된 질문 상태로 복원한다.
+      rows.push({
+        from: 'ai',
+        jobId,
+        text: '',
+        status: 'error',
+        error: '요청을 처리하지 못했습니다.',
+      })
     } else if (job) {
       rows.push({ from: 'ai', ...job })
     }
@@ -131,6 +142,7 @@ function displayHistory(detail: ConversationDetail) {
   for (const message of detail.messages) {
     saved.set(message.messageId, {
       messageId: message.messageId,
+      replyErrorCode: message.replyErrorCode,
       jobId: message.jobId ?? undefined,
       from: message.role === 'USER' ? 'user' : 'ai',
       text: message.text,
@@ -141,7 +153,24 @@ function displayHistory(detail: ConversationDetail) {
 }
 
 const replyNotice = ref('')
-let refreshCurrentRoom: (() => Promise<void>) | undefined
+let refreshCurrentRoom: ((background?: boolean) => Promise<void>) | undefined
+
+// SSE 완료 이벤트가 누락돼도, 답변 대기 중에만 저장 이력을 확인해 입력창을 다시 연다.
+watch([answering, currentId], ([waiting, id], _, onCleanup) => {
+  if (!waiting || !id) return
+  let active = true
+  async function checkHistory() {
+    await refreshCurrentRoom?.(true)
+    if (active && answering.value && currentId.value === id) {
+      timer = window.setTimeout(checkHistory, 5000)
+    }
+  }
+  let timer = window.setTimeout(checkHistory, 5000)
+  onCleanup(() => {
+    active = false
+    window.clearTimeout(timer)
+  })
+})
 
 watch(currentId, (id, _, onCleanup) => {
   replyNotice.value = ''
@@ -154,11 +183,15 @@ watch(currentId, (id, _, onCleanup) => {
   let active = true
   let pendingRefresh: AbortController | undefined
 
-  async function refresh() {
+  async function refresh(background = false) {
     if (!active || currentId.value !== id) return
+    if (background && pendingRefresh) return
     pendingRefresh?.abort()
     const controller = new AbortController()
     pendingRefresh = controller
+
+    // 백그라운드 조회가 멈춰도 다음 복원 주기로 넘어갈 수 있게 한다.
+    const timeoutId = background ? window.setTimeout(() => controller.abort(), 10_000) : undefined
     try {
       const detail = await fetchConversationDetail(id, controller.signal)
       if (controller.signal.aborted || currentId.value !== id) return
@@ -168,6 +201,9 @@ watch(currentId, (id, _, onCleanup) => {
       if (!controller.signal.aborted && currentId.value === id) {
         replyNotice.value = '대화를 갱신하지 못했어요.'
       }
+    } finally {
+      if (timeoutId !== undefined) window.clearTimeout(timeoutId)
+      if (pendingRefresh === controller) pendingRefresh = undefined
     }
   }
 
@@ -508,18 +544,25 @@ const send = async () => {
             class="message"
             :class="item.from"
           >
-            <p v-if="item.text">{{ item.text }}</p>
+            <p v-if="item.text">
+              {{ item.from === 'ai' ? formatConsultationText(item.text) : item.text }}
+            </p>
             <small v-if="item.status === 'streaming'" role="status">답변 작성 중…</small>
             <small v-if="item.error" role="alert">{{ item.error }}</small>
             <div v-for="(card, cardIndex) in item.cards" :key="cardIndex" class="result-card">
               <strong>{{ card.title }}</strong
-              ><span>{{ card.description }}</span>
+              ><span>{{ formatConsultationText(card.description) }}</span>
               <a
                 v-if="card.sourceUrl && /^https?:\/\//i.test(card.sourceUrl)"
                 :href="card.sourceUrl"
                 >{{ card.sourceName || '출처 확인' }}</a
               >
               <span v-else-if="card.sourceName">{{ card.sourceName }}</span>
+              <RouterLink
+                v-if="card.productId && Number.isSafeInteger(card.productId) && card.productId > 0"
+                :to="{ path: '/drugs/' + card.productId, query: { conversationId: currentId } }"
+                >품목 상세 보기</RouterLink
+              >
             </div>
             <div v-if="item.card" class="result-card">
               <strong>{{
@@ -540,10 +583,6 @@ const send = async () => {
                   <dd>다른 아세트아미노펜 제품과 중복 복용하지 마세요.</dd>
                 </div>
               </dl>
-              <RouterLink
-                :to="{ path: '/drugs/1', query: currentId ? { conversationId: currentId } : {} }"
-                >공식 품목 정보 확인</RouterLink
-              >
             </div>
           </article>
         </div>
@@ -706,6 +745,12 @@ const send = async () => {
 .message.ai {
   align-self: flex-start;
 }
+/* 스트리밍 답변과 복원한 답변 모두 같은 문단 간격으로 표시한다. */
+.message.ai > p,
+.result-card > span {
+  white-space: pre-line;
+  line-height: 1.65;
+}
 .result-card {
   display: grid;
   gap: 8px;
@@ -734,6 +779,10 @@ const send = async () => {
 }
 .result-card dd {
   margin: 0;
+}
+.result-card > a,
+.result-card > span + span {
+  margin-top: 0.5em;
 }
 .result-card a {
   font-weight: 700;
