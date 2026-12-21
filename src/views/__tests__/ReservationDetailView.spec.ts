@@ -64,6 +64,40 @@ describe('소비자 예약 상세', () => {
     expect(wrapper.find('a[href="/chat/8"]').exists()).toBe(false)
   })
 
+  it.each([
+    ['PENDING', '환불 처리 중'],
+    ['COMPLETED', '환불 완료'],
+    ['FAILED', '환불 처리 실패'],
+    [null, ''],
+  ])('거절된 예약에서 환불 상태 %s를 별도로 표시한다', async (refundStatus, label) => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({
+      success: true,
+      data: {
+        ...detail,
+        status: 'REJECTED',
+        statusReason: '<b>조제 불가</b>',
+        closedAt: detail.pickupAt,
+        paymentStatus: 'REFUNDED',
+        refundStatus,
+        refundAmount: refundStatus === 'COMPLETED' ? 4500 : null,
+        refundedAt: refundStatus === 'COMPLETED' ? detail.pickupAt : null,
+      },
+    }))
+    const wrapper = await mountDetail()
+    expect(wrapper.text()).toContain('거절됨')
+    expect(wrapper.text()).toContain('<b>조제 불가</b>')
+    expect(wrapper.text()).toContain('prescription.pdf')
+    expect(wrapper.find('a[href="/chat/8"]').exists()).toBe(false)
+    if (label) expect(wrapper.text()).toContain(label)
+    else expect(wrapper.text()).not.toContain('환불 상태')
+    if (refundStatus === 'COMPLETED') {
+      expect(wrapper.text()).toContain('4,500원')
+      expect(wrapper.text()).toContain('환불 완료 시각')
+    } else {
+      expect(wrapper.text()).not.toContain('환불 완료')
+    }
+  })
+
   it('권한이 없는 예약은 접근 오류 화면으로 구분한다', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({
       success: false,

@@ -23,6 +23,7 @@ const staffFilters: { value:'ALL'|PickupReservationStatus; label:string }[] = [
   { value:'PENDING_CONFIRMATION', label:'확인 대기' },
   { value:'CONFIRMED', label:'예약 확정' },
   { value:'COMPLETED', label:'수령 완료' },
+  { value:'REJECTED', label:'거절됨' },
 ]
 const terminating = ref(false)
 const terminationError = ref('')
@@ -35,7 +36,7 @@ function uiStatus(status: PickupReservationStatus) {
   return 'failed' as const
 }
 function statusLabel(status: PickupReservationStatus) {
-  return { PENDING_CONFIRMATION:'확인 대기', CONFIRMED:'예약 확정', COMPLETED:'수령 완료', CANCELLED:'예약 취소', REJECTED:'예약 거절' }[status]
+  return { PENDING_CONFIRMATION:'확인 대기', CONFIRMED:'예약 확정', COMPLETED:'수령 완료', CANCELLED:'예약 취소', REJECTED:'거절됨' }[status]
 }
 function formatDateTime(value: string) {
   const date = new Date(value)

@@ -9,6 +9,7 @@ const filters: { value: 'ALL' | PickupReservationStatus; label: string }[] = [
   { value: 'CONFIRMED', label: '예약 확정' },
   { value: 'COMPLETED', label: '수령 완료' },
   { value: 'CANCELLED', label: '취소·거절' },
+  { value: 'REJECTED', label: '거절됨' },
 ]
 const filter = ref<(typeof filters)[number]['value']>('ALL')
 const items = ref<PickupReservationListItem[]>([])
@@ -27,7 +28,7 @@ function uiStatus(status: PickupReservationStatus) {
   return 'failed' as const
 }
 function statusLabel(status: PickupReservationStatus) {
-  return { PENDING_CONFIRMATION:'확인 대기', CONFIRMED:'예약 확정', COMPLETED:'수령 완료', CANCELLED:'예약 취소', REJECTED:'예약 거절' }[status]
+  return { PENDING_CONFIRMATION:'확인 대기', CONFIRMED:'예약 확정', COMPLETED:'수령 완료', CANCELLED:'예약 취소', REJECTED:'거절됨' }[status]
 }
 function formatDateTime(value: string) {
   const date = new Date(value)
@@ -74,7 +75,7 @@ watch([filter, retry], async ([status], _previous, onCleanup) => {
     <section v-else class="reservation-list">
       <RouterLink v-for="item in visibleItems" :key="item.reservationId" class="reservation-row" :to="`/reservations/${item.reservationId}`">
         <span class="document" aria-hidden="true">▤</span>
-        <span class="main"><strong>{{ item.pharmacyName }}</strong><small>{{ formatDateTime(item.pickupAt) }} · {{ item.reservationNumber }}</small></span>
+        <span class="main"><strong>{{ item.pharmacyName }}</strong><small>{{ formatDateTime(item.pickupAt) }} · {{ item.reservationNumber }}</small><small v-if="item.status === 'REJECTED' && item.statusReason" class="rejection-reason">{{ item.statusReason }}</small></span>
         <StatusBadge :status="uiStatus(item.status)" :label="statusLabel(item.status)" />
       </RouterLink>
     </section>
@@ -82,6 +83,7 @@ watch([filter, retry], async ([status], _previous, onCleanup) => {
 </template>
 
 <style scoped>
+.rejection-reason { white-space: pre-wrap; overflow-wrap: anywhere; }
 .filters { display:flex; flex-wrap:wrap; gap:8px; margin:34px 0 18px; }
 .filters button { min-height:38px; padding:0 15px; border:1px solid var(--border); border-radius:8px; background:var(--raised); font-weight:700; }
 .filters button.active { border-color:var(--brand); background:var(--brand); color:white; }

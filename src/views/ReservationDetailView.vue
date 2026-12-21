@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
+import PickupRejectionDetails from '../components/PickupRejectionDetails.vue'
 import StatusBadge from '../components/StatusBadge.vue'
 import { getPickupReservation, PickupReservationError, type PickupReservationDetail } from '../lib/pickupReservations'
 
@@ -20,11 +21,13 @@ const uiStatus = computed<'pending' | 'confirmed' | 'completed' | 'failed'>(() =
 })
 const statusLabel = computed(() => ({
   PENDING_CONFIRMATION: '확인 대기', CONFIRMED: '예약 확정', COMPLETED: '수령 완료',
-  CANCELLED: '예약 취소', REJECTED: '예약 거절',
+  CANCELLED: '예약 취소', REJECTED: '거절됨',
 })[reservation.value?.status ?? 'PENDING_CONFIRMATION'])
-const paymentStatusLabel = computed(() => ({
-  READY: '결제 준비', PAID: '결제 완료', FAILED: '결제 실패', REFUNDED: '환불 완료',
-})[reservation.value?.payment.status ?? 'READY'])
+const paymentStatusLabel = computed(() => {
+  const status = reservation.value?.paymentStatus ?? reservation.value?.payment.status ?? 'READY'
+  if (reservation.value?.status === 'REJECTED' && status === 'REFUNDED' && reservation.value.refundStatus !== 'COMPLETED') return null
+  return { READY: '결제 준비', PAID: '결제 완료', FAILED: '결제 실패', REFUNDED: '환불 완료' }[status]
+})
 const canChat = computed(() =>
   reservation.value?.status === 'CONFIRMED' || reservation.value?.status === 'COMPLETED',
 )
@@ -114,12 +117,14 @@ watch(
           <h2 class="section-title">결제·요청 정보</h2>
           <dl>
             <div><dt>예약금</dt><dd>{{ reservation.payment.amount.toLocaleString() }}원</dd></div>
-            <div><dt>결제 상태</dt><dd>{{ paymentStatusLabel }}</dd></div>
+            <div v-if="paymentStatusLabel"><dt>결제 상태</dt><dd>{{ paymentStatusLabel }}</dd></div>
             <div><dt>결제수단</dt><dd>카카오페이</dd></div>
             <div><dt>추가 요청</dt><dd>{{ reservation.requestMemo || '없음' }}</dd></div>
           </dl>
         </section>
       </div>
+
+      <PickupRejectionDetails v-if="reservation.status === 'REJECTED'" class="panel rejection-panel" :reservation="reservation" :format-date-time="formatDateTime" />
 
       <div class="detail-actions">
         <RouterLink v-if="canChat" class="btn btn--secondary" :to="`/chat/${reservation.reservationId}`">약국과 채팅</RouterLink>
@@ -130,6 +135,7 @@ watch(
 </template>
 
 <style scoped>
+.rejection-panel { margin-top: 24px; }
 .detail-heading { display:flex; align-items:start; justify-content:space-between; gap:24px; }
 .progress-panel { display:flex; align-items:center; margin:36px 0 24px; }
 .step { display:grid; justify-items:center; gap:7px; color:var(--muted); font-size:12px; text-align:center; }

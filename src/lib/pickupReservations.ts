@@ -7,7 +7,16 @@ export type PickupReservationStatus =
 
 export type PickupPaymentStatus = 'READY' | 'PAID' | 'FAILED' | 'REFUNDED'
 
-export interface PickupReservationDetail {
+export interface PickupRejectionFields {
+  statusReason?: string | null
+  closedAt?: string | null
+  paymentStatus?: PickupPaymentStatus
+  refundStatus?: 'PENDING' | 'COMPLETED' | 'FAILED' | null
+  refundAmount?: number | null
+  refundedAt?: string | null
+}
+
+export interface PickupReservationDetail extends PickupRejectionFields {
   reservationId: number
   reservationNumber: string
   status: PickupReservationStatus
@@ -28,7 +37,7 @@ export interface PickupReservationDetail {
   createdAt: string
 }
 
-export interface PickupReservationListItem {
+export interface PickupReservationListItem extends PickupRejectionFields {
   reservationId: number
   reservationNumber: string
   pharmacyId: number
@@ -42,7 +51,7 @@ export interface PickupReservationListItem {
   createdAt: string
 }
 
-export interface StaffPickupReservationListItem {
+export interface StaffPickupReservationListItem extends PickupRejectionFields {
   reservationId: number
   reservationNumber: string
   consumerId: number
@@ -56,7 +65,7 @@ export interface StaffPickupReservationListItem {
   createdAt: string
 }
 
-export interface StaffPickupReservationDetail {
+export interface StaffPickupReservationDetail extends PickupRejectionFields {
   reservationId: number
   reservationNumber: string
   status: PickupReservationStatus
@@ -174,8 +183,8 @@ export async function getStaffPickupPrescription(reservationId: number) {
   return response.blob()
 }
 
-async function getCsrfToken() {
-  const response = await fetch('/api/auth/csrf', { credentials: 'include' })
+async function getCsrfToken(signal?: AbortSignal) {
+  const response = await fetch('/api/auth/csrf', { credentials: 'include', signal })
   const body = (await response.json().catch(() => ({}))) as ApiEnvelope<{ token?: string }>
   if (!response.ok || !body.data?.token) {
     throw new PickupReservationError(body.message || '요청 보안 정보를 가져오지 못했어요.', response.status)
@@ -183,11 +192,12 @@ async function getCsrfToken() {
   return body.data.token
 }
 
-async function postStaffAction<T>(reservationId: number, action: 'confirm' | 'complete', body?: object) {
-  const csrfToken = await getCsrfToken()
+async function postStaffAction<T>(reservationId: number, action: 'confirm' | 'complete' | 'reject', body?: object, signal?: AbortSignal) {
+  const csrfToken = await getCsrfToken(signal)
   const response = await fetch(`/api/staff/pickup-reservations/${reservationId}/${action}`, {
     method: 'POST',
     credentials: 'include',
+    ...(signal ? { signal } : {}),
     headers: {
       'X-XSRF-TOKEN': csrfToken,
       ...(body ? { 'Content-Type': 'application/json' } : {}),
@@ -213,4 +223,11 @@ export function completeStaffPickupReservation(reservationId: number, additional
     additionalPaymentAmount: number
     completedAt: string
   }>(reservationId, 'complete', { additionalPaymentAmount })
+}
+
+export function rejectStaffPickupReservation(reservationId: number, statusReason: string, signal?: AbortSignal) {
+  return postStaffAction<PickupRejectionFields & {
+    reservationId: number
+    status: 'REJECTED'
+  }>(reservationId, 'reject', { statusReason }, signal)
 }
