@@ -95,7 +95,7 @@ watch(
         <StatusBadge :status="uiStatus" :label="statusLabel" />
       </div>
 
-      <section class="progress-panel panel" aria-label="예약 진행 상태">
+      <section v-if="reservation.status !== 'REJECTED'" class="progress-panel panel" aria-label="예약 진행 상태">
         <div class="step done"><span>1</span><strong>요청</strong></div>
         <div class="line" :class="{ done: reservation.status === 'CONFIRMED' || reservation.status === 'COMPLETED' }"></div>
         <div class="step" :class="{ done: reservation.status === 'CONFIRMED' || reservation.status === 'COMPLETED' }"><span>2</span><strong>약국 확정</strong></div>
@@ -104,22 +104,35 @@ watch(
       </section>
 
       <div class="detail-grid">
-        <section class="panel stack">
+        <section class="panel detail-card">
           <h2 class="section-title">예약 정보</h2>
-          <dl>
+          <dl class="visit-summary">
+            <dt>{{ reservation.status === 'REJECTED' ? '신청 픽업 시각' : '픽업 시각' }}</dt>
+            <dd class="summary-value">{{ formatDateTime(reservation.pickupAt) }}</dd>
+            <dt>약국 주소</dt>
+            <dd>{{ reservation.pharmacy.address || '주소 정보 없음' }}</dd>
+          </dl>
+          <dl class="detail-fields">
             <div><dt>예약자</dt><dd>{{ reservation.consumer.name }}</dd></div>
             <div><dt>처방전</dt><dd>{{ reservation.prescription.fileName }}</dd></div>
-            <div><dt>픽업 시각</dt><dd>{{ formatDateTime(reservation.pickupAt) }}</dd></div>
-            <div><dt>약국 주소</dt><dd>{{ reservation.pharmacy.address || '주소 정보 없음' }}</dd></div>
           </dl>
         </section>
-        <section class="panel stack">
+        <section class="panel detail-card">
           <h2 class="section-title">결제·요청 정보</h2>
-          <dl>
-            <div><dt>예약금</dt><dd>{{ reservation.payment.amount.toLocaleString() }}원</dd></div>
-            <div v-if="paymentStatusLabel"><dt>결제 상태</dt><dd>{{ paymentStatusLabel }}</dd></div>
+          <dl class="payment-receipt">
+            <div class="receipt-total">
+              <dt>예약금</dt>
+              <dd class="summary-value">{{ reservation.payment.amount.toLocaleString() }}원</dd>
+            </div>
+            <div v-if="paymentStatusLabel">
+              <dt>결제 상태</dt>
+              <dd><span class="payment-status">{{ paymentStatusLabel }}</span></dd>
+            </div>
             <div><dt>결제수단</dt><dd>카카오페이</dd></div>
-            <div><dt>추가 요청</dt><dd>{{ reservation.requestMemo || '없음' }}</dd></div>
+          </dl>
+          <dl class="request-note">
+            <dt>추가 요청</dt>
+            <dd>{{ reservation.requestMemo || '없음' }}</dd>
           </dl>
         </section>
       </div>
@@ -136,15 +149,32 @@ watch(
 
 <style scoped>
 .rejection-panel { margin-top: 24px; }
+.detail-heading + .detail-grid { margin-top: 28px; }
 .detail-heading { display:flex; align-items:start; justify-content:space-between; gap:24px; }
 .progress-panel { display:flex; align-items:center; margin:36px 0 24px; }
 .step { display:grid; justify-items:center; gap:7px; color:var(--muted); font-size:12px; text-align:center; }
 .step span { display:grid; width:26px; height:26px; place-items:center; border-radius:50%; background:var(--disabled); }
 .step.done { color:var(--text); }.step.done span { background:var(--brand); color:white; }
 .line { flex:1; height:2px; margin:0 8px 24px; background:var(--border); }.line.done { background:var(--brand); }
-.detail-grid { display:grid; grid-template-columns:1fr 1fr; gap:24px; }
-dl { display:grid; gap:14px; margin:0; } dl div { display:grid; grid-template-columns:90px minmax(0,1fr); gap:14px; } dt { color:var(--muted); } dd { min-width:0; margin:0; font-weight:700; overflow-wrap:anywhere; }
+.detail-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; }
+.detail-card { display: grid; align-content: start; gap: 18px; min-width: 0; }
+.detail-card h2 { margin: 0; }
+.detail-card dl { display: grid; margin: 0; }
+.detail-card dt { color: var(--muted); font-size: 13px; }
+.detail-card dd { min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.visit-summary { gap: 4px; padding-left: 14px; border-left: 3px solid var(--border); }
+.visit-summary dt:not(:first-child) { margin-top: 8px; }
+.summary-value { font-size: clamp(19px, 2.2vw, 24px); font-weight: 750; line-height: 1.35; }
+.detail-fields { gap: 8px; }
+.detail-fields > div { display: grid; grid-template-columns: 62px minmax(0, 1fr); align-items: baseline; gap: 8px; }
+.payment-receipt { gap: 7px; }
+.payment-receipt > div { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: baseline; gap: 10px; }
+.payment-receipt dd { text-align: right; }
+.receipt-total { padding-bottom: 10px; border-bottom: 1px solid var(--border); }
+.payment-status { display: inline-block; padding: 3px 9px; border-radius: 999px; background: var(--tinted); font-size: 13px; font-weight: 700; }
+.request-note { gap: 4px; }
+.request-note dd { color: var(--muted); white-space: pre-wrap; }
 .detail-actions, .empty-actions { display:flex; justify-content:flex-end; flex-wrap:wrap; gap:10px; margin-top:24px; }
 .empty-actions { justify-content:center; }
-@media (max-width:650px) { .detail-grid { grid-template-columns:1fr; } .detail-heading { align-items:start; flex-direction:column; } dl div { grid-template-columns:80px 1fr; } }
+@media (max-width:650px) { .detail-grid { grid-template-columns:1fr; } .detail-heading { align-items:start; flex-direction:column; } }
 </style>
