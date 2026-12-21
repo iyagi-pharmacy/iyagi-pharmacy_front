@@ -151,6 +151,22 @@ describe('소비자 예약 상세', () => {
     wrapper.unmount()
   })
 
+  it.each([
+    ['COMPLETED', 8000, '8,000원'],
+    ['COMPLETED', 0, '0원'],
+    ['COMPLETED', undefined, ''],
+    ['CONFIRMED', 8000, ''],
+  ])('예약 상태 %s와 현장 결제액 %s에 맞게 금액을 표시한다', async (status, amount, expected) => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json({
+      success: true, data: { ...detail, status, additionalPaymentAmount: amount },
+    })).mockResolvedValueOnce(Response.json({}, { status: 404 }))
+    const wrapper = await mountDetail()
+    const field = wrapper.findAll('dt').find(label => label.text() === '현장 결제 금액')
+    if (expected) expect(field?.element.nextElementSibling?.textContent).toBe(expected)
+    else expect(field).toBeUndefined()
+    wrapper.unmount()
+  })
+
   it('권한이 없는 예약은 접근 오류 화면으로 구분한다', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({
       success: false,

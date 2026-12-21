@@ -134,6 +134,9 @@ watch(
               <dt>결제 상태</dt>
               <dd><span class="payment-status">{{ paymentStatusLabel }}</span></dd>
             </div>
+            <div v-if="reservation.status === 'COMPLETED' && reservation.additionalPaymentAmount != null">
+              <dt>현장 결제 금액</dt><dd>{{ reservation.additionalPaymentAmount.toLocaleString('ko-KR') }}원</dd>
+            </div>
             <div><dt>결제수단</dt><dd>카카오페이</dd></div>
           </dl>
           <dl class="request-note">

@@ -108,7 +108,11 @@ onUnmounted(()=>{window.removeEventListener('keydown',handleEscape);document.bod
         <StatusBadge :status="uiStatus(selected.status)" :label="pickupReservationStatusLabel(selected.status, selected.cancelledBy, 'staff')" />
         <h2>{{ selected.consumerName }} · {{ selected.reservationNumber }}</h2>
         <p>{{ formatDateTime(selected.pickupAt) }}</p>
-        <dl><div><dt>처방전</dt><dd>{{ selected.prescriptionFileName }}</dd></div><div><dt>예약금</dt><dd>{{ selected.paymentAmount.toLocaleString() }}원 · {{ selected.paymentStatus === 'PAID' ? '결제 완료' : selected.paymentStatus }}</dd></div></dl>
+        <dl><div><dt>처방전</dt><dd>{{ selected.prescriptionFileName }}</dd></div><div><dt>예약금</dt><dd>{{ selected.paymentAmount.toLocaleString() }}원 · {{ selected.paymentStatus === 'PAID' ? '결제 완료' : selected.paymentStatus }}</dd></div>
+          <div v-if="selected.status === 'COMPLETED' && selected.additionalPaymentAmount != null">
+            <dt>현장 결제 금액</dt><dd>{{ selected.additionalPaymentAmount.toLocaleString('ko-KR') }}원</dd>
+          </div>
+        </dl>
         <RouterLink class="btn btn--wide" :to="`/staff/reservations/${selected.reservationId}`">예약 상세 업무</RouterLink>
       </aside>
     </div>

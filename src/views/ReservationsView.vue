@@ -89,6 +89,9 @@ watch([filter, retry], async ([status], _previous, onCleanup) => {
         <div v-else-if="!['REJECTED', 'CANCELLED'].includes(item.status)" class="row-note">
           <small>요청 메모</small>
           <span class="note-text">{{ item.requestMemo?.trim() || '없음' }}</span>
+          <span v-if="item.status === 'COMPLETED' && item.additionalPaymentAmount != null" class="row-payment">
+            현장 결제 금액 <strong>{{ item.additionalPaymentAmount.toLocaleString('ko-KR') }}원</strong>
+          </span>
         </div>
         <StatusBadge class="row-status" :status="uiStatus(item.status)" :label="pickupReservationStatusLabel(item.status, item.cancelledBy)" />
       </RouterLink>
@@ -129,12 +132,15 @@ watch([filter, retry], async ([status], _previous, onCleanup) => {
 .row-note--rejected { border-color: var(--error); }
 .row-note--rejected small { color: var(--error-text); }
 .note-text { font-size: 14px; }
+.row-payment { color: var(--muted); font-size: 13px; }
+.row-payment strong { color: var(--text); }
 .row-status { grid-column: 3; grid-row: 1; align-self: center; justify-self: end; }
 .reservation-row[data-status='COMPLETED'] :deep(.status) { background: var(--tinted); color: var(--brand); }
 .reservation-row[data-status='CANCELLED'] :deep(.status) { background: var(--disabled); color: var(--muted); }
 @media (max-width: 600px) {
   .reservation-row { grid-template-columns: minmax(0, 1fr) 6rem; gap: 5px 8px; padding-inline: 10px; }
   .row-status { grid-column: 2; }
+  .row-payment { grid-column: 1 / -1; }
   .row-note {
     grid-column: 1 / -1;
     grid-template-columns: auto minmax(0, 1fr);

@@ -18,6 +18,7 @@ export interface PickupRejectionFields {
 }
 
 export interface PickupReservationDetail extends PickupRejectionFields {
+  additionalPaymentAmount?: number | null
   reservationId: number
   reservationNumber: string
   status: PickupReservationStatus
@@ -39,6 +40,7 @@ export interface PickupReservationDetail extends PickupRejectionFields {
 }
 
 export interface PickupReservationListItem extends PickupRejectionFields {
+  additionalPaymentAmount?: number | null
   reservationId: number
   reservationNumber: string
   pharmacyId: number
@@ -53,6 +55,7 @@ export interface PickupReservationListItem extends PickupRejectionFields {
 }
 
 export interface StaffPickupReservationListItem extends PickupRejectionFields {
+  additionalPaymentAmount?: number | null
   reservationId: number
   reservationNumber: string
   consumerId: number
