@@ -44,7 +44,8 @@ watch([() => auth.user?.id, reservationRetry], async ([userId], _previous, onCle
   try {
     let item: PickupReservationListItem | null = null
     try {
-      item = await getActivePickupReservation(request.signal)
+      const active = await getActivePickupReservation(request.signal)
+      if (active) item = nearestActiveReservation([active])
     } catch {
       // 전용 진행 예약 API가 아직 제공되지 않으면 목록 조회로 대체한다.
     }
@@ -107,8 +108,12 @@ watch([() => auth.user?.id, reservationRetry], async ([userId], _previous, onCle
           <h3>{{ activeReservation.pharmacyName }}{{ activeReservation.status === 'CONFIRMED' ? ' 예약이 확정됐어요' : '에서 확인 중이에요' }}</h3>
           <p>{{ formatDateTime(activeReservation.pickupAt) }} · 예약번호 {{ activeReservation.reservationNumber }}</p>
         </div>
-        <div class="progress">
-          <span class="active">요청</span><span :class="{active:activeReservation.status==='CONFIRMED'}">약국 확정</span><span>수령 완료</span>
+        <div class="progress" :class="{ 'progress--confirmed': activeReservation.status === 'CONFIRMED' }">
+          <span class="progress-step" :aria-current="activeReservation.status === 'PENDING_CONFIRMATION' ? 'step' : undefined">요청</span>
+          <span class="progress-step progress-step--confirmation" :aria-current="activeReservation.status === 'CONFIRMED' ? 'step' : undefined">
+            <span class="progress-label"><span v-if="activeReservation.status === 'CONFIRMED'" aria-hidden="true">✓</span>약국 확정</span>
+          </span>
+          <span class="progress-step">수령 완료</span>
         </div>
       </RouterLink>
       <section v-else class="reservation-card card reservation-state">
@@ -235,17 +240,20 @@ watch([() => auth.user?.id, reservationRetry], async ([userId], _previous, onCle
   position: absolute;
   z-index: 0;
   top: 8px;
-  right: 16%;
-  left: 16%;
+  right: calc((100% - 12px) / 6);
+  left: calc((100% - 12px) / 6);
   height: 2px;
   background: var(--border);
 }
-.progress span {
+.progress--confirmed::before {
+  background: linear-gradient(to right, var(--brand) 50%, var(--border) 50%);
+}
+.progress-step {
   position: relative;
   z-index: 1;
   padding-top: 24px;
 }
-.progress span::before {
+.progress-step::before {
   content: '';
   position: absolute;
   top: 3px;
@@ -256,11 +264,21 @@ watch([() => auth.user?.id, reservationRetry], async ([userId], _previous, onCle
   border-radius: 50%;
   background: var(--border);
 }
-.progress .active {
+.progress-step[aria-current='step'] {
   color: var(--text);
 }
-.progress .active::before {
+.progress-step[aria-current='step']::before,
+.progress--confirmed .progress-step:first-child::before {
   background: var(--brand);
+}
+.progress-step--confirmation[aria-current='step'] .progress-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: var(--brand);
+  color: var(--page);
 }
 @media (max-width: 800px) {
   .home-page {

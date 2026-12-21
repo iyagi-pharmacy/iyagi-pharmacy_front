@@ -64,6 +64,93 @@ describe('소비자 예약 상세', () => {
     expect(wrapper.find('a[href="/chat/8"]').exists()).toBe(false)
   })
 
+  it.each([
+    ['PENDING', '환불 처리 중'],
+    ['COMPLETED', '환불 완료'],
+    ['FAILED', '환불 처리 실패'],
+    [null, ''],
+  ])('거절된 예약에서 환불 상태 %s를 별도로 표시한다', async (refundStatus, label) => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({
+      success: true,
+      data: {
+        ...detail,
+        status: 'REJECTED',
+        statusReason: '<b>조제 불가</b>',
+        closedAt: detail.pickupAt,
+        paymentStatus: 'REFUNDED',
+        refundStatus,
+        refundAmount: refundStatus === 'COMPLETED' ? 4500 : null,
+        refundedAt: refundStatus === 'COMPLETED' ? detail.pickupAt : null,
+      },
+    }))
+    const wrapper = await mountDetail()
+    expect(wrapper.text()).toContain('거절됨')
+    expect(wrapper.text()).toContain('<b>조제 불가</b>')
+    expect(wrapper.text()).toContain('prescription.pdf')
+    expect(wrapper.find('a[href="/chat/8"]').exists()).toBe(false)
+    if (label) expect(wrapper.text()).toContain(label)
+    else expect(wrapper.text()).not.toContain('환불 상태')
+    if (refundStatus === 'COMPLETED') {
+      expect(wrapper.text()).toContain('4,500원')
+      expect(wrapper.text()).toContain('환불 완료 시각')
+    } else {
+      expect(wrapper.text()).not.toContain('환불 완료')
+    }
+  })
+
+  it('확인 대기 예약을 취소하고 서버가 반환한 환불 상태를 표시한다', async () => {
+    const cancellation = {
+      reservationId: 8, status: 'CANCELLED', cancelledBy: 'CONSUMER',
+      statusReason: '방문 불가', refundStatus: 'PENDING', closedAt: detail.pickupAt,
+    }
+    const fetchMock = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(Response.json({ success: true, data: detail }))
+      .mockResolvedValueOnce(Response.json({ success: true, data: { token: 'csrf' } }))
+      .mockResolvedValueOnce(Response.json({ success: true, data: cancellation }))
+      .mockResolvedValueOnce(Response.json({ success: true, data: { ...detail, ...cancellation } }))
+    const wrapper = await mountDetail()
+    await wrapper.get('.cancel-trigger').trigger('click')
+    const input = wrapper.get('textarea')
+    await input.setValue('   ')
+    expect(wrapper.get('button[type=submit]').attributes('disabled')).toBeDefined()
+    await input.setValue('가'.repeat(501))
+    expect(wrapper.get('button[type=submit]').attributes('disabled')).toBeDefined()
+    await input.setValue(' 방문 불가 ')
+    await wrapper.get('form').trigger('submit')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+
+    expect(fetchMock.mock.calls.filter(([path]) => path === '/api/pickup-reservations/8/cancel')).toHaveLength(1)
+    expect(fetchMock).toHaveBeenCalledWith('/api/pickup-reservations/8/cancel', expect.objectContaining({
+      method: 'POST', credentials: 'include', body: JSON.stringify({ statusReason: '방문 불가' }),
+      headers: { 'Content-Type': 'application/json', 'X-XSRF-TOKEN': 'csrf' },
+    }))
+    expect(wrapper.text()).toContain('예약 취소됨')
+    expect(wrapper.text()).toContain('환불 처리 중')
+    expect(wrapper.text()).not.toContain('환불 완료')
+    expect(wrapper.text()).toContain('prescription.pdf')
+    expect(wrapper.find('.cancel-trigger').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('취소 경합으로 확정된 예약이 조회되면 취소 버튼을 숨긴다', async () => {
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(Response.json({ success: true, data: detail }))
+      .mockResolvedValueOnce(Response.json({ success: true, data: { token: 'csrf' } }))
+      .mockResolvedValueOnce(Response.json({ success: false }, { status: 409 }))
+      .mockResolvedValueOnce(Response.json({ success: true, data: { ...detail, status: 'CONFIRMED' } }))
+    const wrapper = await mountDetail()
+    await wrapper.get('.cancel-trigger').trigger('click')
+    await wrapper.get('textarea').setValue('방문 불가')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('예약 상태가 변경되어 취소할 수 없습니다.')
+    expect(wrapper.find('.cancel-trigger').exists()).toBe(false)
+    expect(wrapper.get('a[href="/chat/8"]').text()).toBe('약국과 채팅')
+    wrapper.unmount()
+  })
+
   it('권한이 없는 예약은 접근 오류 화면으로 구분한다', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({
       success: false,

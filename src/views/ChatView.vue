@@ -24,6 +24,8 @@ watch([()=>route.params.id,retry],async([id],_previous,onCleanup)=>{
   const request=new AbortController();onCleanup(()=>request.abort());loading.value=true
   try{
     const detail=isStaff.value?await getStaffPickupReservation(reservationId,request.signal):await getPickupReservation(reservationId,request.signal)
+    if (detail.status === 'CANCELLED') throw new Error('취소된 예약으로 더 이상 메시지를 보낼 수 없습니다.')
+    if (detail.status === 'REJECTED') throw new Error('거절된 예약은 채팅을 이용할 수 없어요.')
     if(!request.signal.aborted)reservation.value={id:detail.reservationId,number:detail.reservationNumber,pharmacy:detail.pharmacy.name,pickupAt:detail.pickupAt}
   }catch(caught){if(!request.signal.aborted)error.value=caught instanceof Error?caught.message:'채팅 예약을 불러오지 못했어요.'}
   finally{if(!request.signal.aborted)loading.value=false}
