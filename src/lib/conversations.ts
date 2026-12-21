@@ -77,6 +77,7 @@ export async function fetchConversations(
 // 상담방의 상세 조회 함수
 interface ConversationDetail extends ConversationSummary {
   messages: {
+    jobId?: number | null
     messageId: number
     role: 'USER' | 'ASSISTANT'
     text: string

@@ -41,26 +41,33 @@ type ChatMessage = ConsultationMessage & {
 const messages = ref<ChatMessage[]>([])
 const jobs = ref(new Map<number, StreamingReply>())
 
-// 상세 API에는 jobId가 없다. 이 화면은 답변이 끝난 뒤 다음 질문을 받아
-// 저장된 사용자 메시지 바로 다음의 ASSISTANT를 해당 질문의 최종 답변으로 사용한다.
 const displayedMessages = computed(() => {
   const rows: ChatMessage[] = []
-  const byQuestion = new Map<number, StreamingReply>()
+  const questions = new Set<number>()
+  const savedReplies = new Map<number, ChatMessage>()
+  const acceptedJobs = new Map<number, number>()
   for (const job of jobs.value.values()) {
-    // 재진입한 탭은 202 응답을 받지 않았다. 백엔드는 질문의 messageId로 jobId를 발급한다.
-    byQuestion.set(job.questionId ?? job.jobId, job)
+    if (job.questionId !== undefined) acceptedJobs.set(job.questionId, job.jobId)
   }
-  for (let index = 0; index < messages.value.length; index++) {
-    const message = messages.value[index]!
+  for (const message of messages.value) {
+    if (message.from === 'user' && message.messageId !== undefined) {
+      questions.add(message.jobId ?? acceptedJobs.get(message.messageId) ?? message.messageId)
+    } else if (message.from === 'ai' && message.jobId !== undefined) {
+      savedReplies.set(message.jobId, message)
+    }
+  }
+  // 같은 방의 작업은 접수 순서와 다르게 끝날 수 있다. 연결 키가 없는 과거 답변은 저장 순서를 유지한다.
+  for (const message of messages.value) {
+    if (message.from === 'ai' && message.jobId !== undefined && questions.has(message.jobId))
+      continue
     rows.push(message)
     if (message.from !== 'user' || message.messageId === undefined) continue
-    const job = byQuestion.get(message.messageId)
-    if (!job) continue
-    const saved = messages.value[index + 1]
-    if (saved?.from === 'ai' && saved.messageId !== undefined) {
-      rows.push({ ...saved, cards: saved.cards?.length ? saved.cards : job.cards })
-      index++
-    } else {
+    const jobId = message.jobId ?? acceptedJobs.get(message.messageId) ?? message.messageId
+    const job = jobs.value.get(jobId)
+    const saved = savedReplies.get(jobId)
+    if (saved) {
+      rows.push({ ...saved, cards: saved.cards?.length ? saved.cards : job?.cards })
+    } else if (job) {
       rows.push({ from: 'ai', ...job })
     }
   }
@@ -124,6 +131,7 @@ function displayHistory(detail: ConversationDetail) {
   for (const message of detail.messages) {
     saved.set(message.messageId, {
       messageId: message.messageId,
+      jobId: message.jobId ?? undefined,
       from: message.role === 'USER' ? 'user' : 'ai',
       text: message.text,
       cards: detail.results.filter((card) => card.messageId === message.messageId),

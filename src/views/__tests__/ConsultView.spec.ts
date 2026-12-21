@@ -18,11 +18,16 @@ beforeEach(() => {
   vi.stubGlobal('EventSource', TestEventSource)
 })
 
-function historyResponse(id: number, entries: [string, string][]) {
+function historyResponse(id: number, entries: [string, string, number?][]) {
   return Response.json({
     conversationId: id,
     mode: 'SYMPTOM',
-    messages: entries.map(([role, text], index) => ({ messageId: index + 1, role, text })),
+    messages: entries.map(([role, text, jobId], index) => ({
+      messageId: index + 1,
+      role,
+      text,
+      jobId,
+    })),
     results: [],
   })
 }
@@ -92,7 +97,7 @@ it('생성 실패 후 입력을 유지하고 재시도에서 받은 ID로 이동
     .mockResolvedValueOnce(
       historyResponse(12, [
         ['USER', '수정한 질문'],
-        ['ASSISTANT', '첫 답변'],
+        ['ASSISTANT', '첫 답변', 1],
       ]),
     )
     // 같은 방에 후속 질문 접수
@@ -101,7 +106,7 @@ it('생성 실패 후 입력을 유지하고 재시도에서 받은 ID로 이동
     .mockResolvedValueOnce(
       historyResponse(12, [
         ['USER', '수정한 질문'],
-        ['ASSISTANT', '첫 답변'],
+        ['ASSISTANT', '첫 답변', 1],
         ['USER', '후속 질문'],
       ]),
     )
@@ -287,7 +292,7 @@ function emitReply(stream: TestEventSource, type: string, jobId: number, fields 
 }
 
 it('두 질문의 조각과 카드를 해당 답변에 표시하고 재진입하면 저장 순서로 한 번씩 복원한다', async () => {
-  const history: [string, string][] = []
+  const history: [string, string, number?][] = []
   let accept!: (response: Response) => void
   vi.stubGlobal(
     'fetch',
@@ -328,7 +333,7 @@ it('두 질문의 조각과 카드를 해당 답변에 표시하고 재진입하
     const bubble = view.findAll('.message.ai').at(-1)!
     expect(bubble.get('p').text()).toBe(answer)
     expect(bubble.get('.result-card strong').text()).toBe(question + ' 카드')
-    history.push(['USER', question], ['ASSISTANT', answer])
+    history.push(['USER', question, jobId], ['ASSISTANT', answer, jobId])
     emitReply(stream, 'done', jobId)
     await flushPromises()
     expect(view.get('.send').attributes('disabled')).toBeUndefined()
@@ -427,4 +432,35 @@ it('방 전환과 뒤로 가기에서 목록·입력창을 유지하고 늦은 �
     fetchMock.mock.calls.map(([url]) => new URL(url, window.location.origin).pathname),
   ).toEqual(expect.arrayContaining([listUrl, listUrl + '/12', listUrl + '/13']))
   expect(fetchMock).toHaveBeenCalledTimes(4) // 목록 1회, 상세 A → B → A
+})
+
+it.each([1, 2])('재진입 후 작업 %i가 먼저 완료돼도 작업 ID로 답변을 연결한다', async (first) => {
+  const history: [string, string, number?][] = [['USER', '첫 질문', 1]]
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string, options: RequestInit) => {
+      if (url.endsWith('/csrf')) return csrfResponse()
+      if (options.method === 'POST') {
+        history.push(['USER', '후속 질문', 2])
+        return acceptedMessageResponse(2, '후속 질문')
+      }
+      return historyResponse(12, history)
+    }),
+  )
+  const { view } = await openConsult('/consult?conversationId=12')
+  await view.get('#consult-message').setValue('후속 질문')
+  await view.get('form').trigger('submit')
+  await flushPromises()
+  const stream = TestEventSource.connections[0]!
+  for (const jobId of [first, 3 - first]) {
+    history.push(['ASSISTANT', jobId === 1 ? '첫 답변' : '후속 답변', jobId])
+    emitReply(stream, 'done', jobId)
+    await flushPromises()
+  }
+  expect(view.findAll('.message p').map((row) => row.text())).toEqual([
+    '첫 질문',
+    '첫 답변',
+    '후속 질문',
+    '후속 답변',
+  ])
 })
