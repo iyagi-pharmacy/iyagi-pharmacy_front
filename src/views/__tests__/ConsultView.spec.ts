@@ -18,16 +18,21 @@ beforeEach(() => {
   vi.stubGlobal('EventSource', TestEventSource)
 })
 
-function historyResponse(id: number, entries: [string, string][]) {
+function historyResponse(id: number, entries: [string, string, number?][]) {
   return Response.json({
     conversationId: id,
     mode: 'SYMPTOM',
-    messages: entries.map(([role, text], index) => ({ messageId: index + 1, role, text })),
+    messages: entries.map(([role, text, jobId], index) => ({
+      messageId: index + 1,
+      role,
+      text,
+      jobId,
+    })),
     results: [],
   })
 }
 
-async function openConsult(url: string) {
+async function openConsult(url: string, showSidebar = false) {
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
@@ -41,7 +46,7 @@ async function openConsult(url: string) {
     global: {
       plugins: [router],
       // 상담방 생성 테스트에서는 사이드바를 대체해 목록 GET 요청을 분리한다.
-      stubs: { ConversationList: true },
+      stubs: { ConversationList: !showSidebar },
     },
   })
   await flushPromises()
@@ -89,12 +94,19 @@ it('생성 실패 후 입력을 유지하고 재시도에서 받은 ID로 이동
     .mockResolvedValueOnce(csrfResponse())
     .mockResolvedValueOnce(acceptedMessageResponse(1, '수정한 질문'))
     .mockResolvedValueOnce(historyResponse(12, [['USER', '수정한 질문']]))
-    // 같은 방에 후속 질문 접수
-    .mockResolvedValueOnce(csrfResponse())
-    .mockResolvedValueOnce(acceptedMessageResponse(2, '후속 질문'))
     .mockResolvedValueOnce(
       historyResponse(12, [
         ['USER', '수정한 질문'],
+        ['ASSISTANT', '첫 답변', 1],
+      ]),
+    )
+    // 같은 방에 후속 질문 접수
+    .mockResolvedValueOnce(csrfResponse())
+    .mockResolvedValueOnce(acceptedMessageResponse(3, '후속 질문'))
+    .mockResolvedValueOnce(
+      historyResponse(12, [
+        ['USER', '수정한 질문'],
+        ['ASSISTANT', '첫 답변', 1],
         ['USER', '후속 질문'],
       ]),
     )
@@ -119,6 +131,10 @@ it('생성 실패 후 입력을 유지하고 재시도에서 받은 ID로 이동
   expect(input.element.value).toBe('')
   expect(view.findAll('.message.user').map((message) => message.text())).toEqual(['수정한 질문'])
 
+  TestEventSource.connections[0]!.dispatchEvent(
+    new MessageEvent('done', { data: JSON.stringify({ jobId: 1 }) }),
+  )
+  await flushPromises()
   await input.setValue('후속 질문')
   await view.get('form').trigger('submit')
   await flushPromises() // 메시지 접수와 말풍선 반영까지 기다린다.
@@ -243,4 +259,208 @@ it('방을 이동하면 이전 구독과 진행 중인 답변 조회를 정리�
   finishRefresh(historyResponse(12, [['ASSISTANT', '이전 방 답변']]))
   await flushPromises()
   expect(view.findAll('.message').map((item) => item.text())).toEqual(['다른 방 질문'])
+})
+
+it('질문 접수가 실패하면 입력을 유지하고 같은 방에 다시 전송한다', async () => {
+  const fetchMock = vi
+    .fn()
+    .mockResolvedValueOnce(historyResponse(12, []))
+    .mockResolvedValueOnce(csrfResponse())
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValueOnce(csrfResponse())
+    .mockResolvedValueOnce(acceptedMessageResponse(1, '재시도 질문'))
+    .mockResolvedValueOnce(historyResponse(12, [['USER', '재시도 질문']]))
+  vi.stubGlobal('fetch', fetchMock)
+  const { view } = await openConsult('/consult?conversationId=12')
+  const input = view.get<HTMLInputElement>('#consult-message')
+  await input.setValue('재시도 질문')
+  await view.get('form').trigger('submit')
+  await flushPromises()
+  expect(input.element.value).toBe('재시도 질문')
+  expect(view.findAll('.message.user')).toHaveLength(0)
+  await view.get('[role="alert"] button').trigger('click')
+  await flushPromises()
+  expect(input.element.value).toBe('')
+  expect(view.findAll('.message.user').map((item) => item.text())).toEqual(['재시도 질문'])
+  expect(
+    fetchMock.mock.calls.filter(([url]) => url === '/api/v1/ai/conversations/12/messages'),
+  ).toHaveLength(2)
+})
+
+function emitReply(stream: TestEventSource, type: string, jobId: number, fields = {}) {
+  stream.dispatchEvent(new MessageEvent(type, { data: JSON.stringify({ jobId, ...fields }) }))
+}
+
+it('두 질문의 조각과 카드를 해당 답변에 표시하고 재진입하면 저장 순서로 한 번씩 복원한다', async () => {
+  const history: [string, string, number?][] = []
+  let accept!: (response: Response) => void
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((url: string, options: RequestInit) => {
+      if (url.endsWith('/csrf')) return Promise.resolve(csrfResponse())
+      if (options.method === 'POST')
+        return new Promise<Response>((resolve) => {
+          accept = resolve
+        })
+      return Promise.resolve(historyResponse(12, history))
+    }),
+  )
+  const { view, router } = await openConsult('/consult?conversationId=12')
+  const stream = TestEventSource.connections[0]!
+  for (const [index, question] of ['첫 질문', '후속 질문'].entries()) {
+    const id = index * 2 + 1
+    const jobId = id + 10 // 질문 ID와 작업 ID의 연결은 202 응답에서 읽어야 한다.
+    await view.get('#consult-message').setValue(question)
+    await view.get('form').trigger('submit')
+    await flushPromises()
+    emitReply(stream, 'delta', jobId, { text: '질문을 받았어요. ' })
+    accept(
+      Response.json(
+        { jobId, message: { messageId: id, role: 'USER', text: question } },
+        { status: 202 },
+      ),
+    )
+    // 접수 직후의 상세 조회가 아직 질문을 포함하지 않아도 먼저 받은 조각을 유지한다.
+    await flushPromises()
+    expect(view.findAll('.message.ai p').at(-1)?.text()).toBe('질문을 받았어요.')
+    expect(view.get('.send').attributes('disabled')).toBeDefined()
+    emitReply(stream, 'delta', jobId, { text: '테스트 답변이에요.' })
+    emitReply(stream, 'result', jobId, {
+      cards: [{ title: question + ' 카드', description: '테스트 결과' }],
+    })
+    await flushPromises()
+    const answer = '질문을 받았어요. 테스트 답변이에요.'
+    const bubble = view.findAll('.message.ai').at(-1)!
+    expect(bubble.get('p').text()).toBe(answer)
+    expect(bubble.get('.result-card strong').text()).toBe(question + ' 카드')
+    history.push(['USER', question, jobId], ['ASSISTANT', answer, jobId])
+    emitReply(stream, 'done', jobId)
+    await flushPromises()
+    expect(view.get('.send').attributes('disabled')).toBeUndefined()
+    expect(view.findAll('.message p').map((row) => row.text())).toEqual(
+      history.map(([, text]) => text),
+    )
+  }
+  await router.push('/consult')
+  await flushPromises()
+  await router.push('/consult?conversationId=12')
+  await flushPromises()
+  expect(view.findAll('.message p').map((row) => row.text())).toEqual(
+    history.map(([, text]) => text),
+  )
+})
+
+it('작업 오류는 해당 답변에 표시하고 연결이 끊기면 상세를 다시 조회한다', async () => {
+  const history: [string, string][] = [['USER', '질문']]
+  const fetchMock = vi.fn((url: string) =>
+    Promise.resolve(historyResponse(url.endsWith('/13') ? 13 : 12, history)),
+  )
+  vi.stubGlobal('fetch', fetchMock)
+  const { view, router } = await openConsult('/consult?conversationId=12')
+  const stream = TestEventSource.connections[0]!
+  emitReply(stream, 'delta', 1, { text: '작성 중인 답변' })
+  emitReply(stream, 'error', 1, { code: 'AI_JOB_FAILED', message: '요청을 처리하지 못했습니다.' })
+  await flushPromises()
+  expect(view.get('.message.ai [role="alert"]').text()).toBe('요청을 처리하지 못했습니다.')
+  expect(view.get('.send').attributes('disabled')).toBeUndefined()
+  stream.dispatchEvent(new Event('error'))
+  await flushPromises()
+  expect(fetchMock).toHaveBeenCalledTimes(2)
+  expect(view.text()).toContain('실시간 연결이 끊겼어요.')
+  history.splice(0, history.length, ['USER', '새 방 질문'])
+  await router.push('/consult?conversationId=13')
+  await flushPromises()
+  emitReply(stream, 'delta', 1, { text: '늦게 도착한 답변' })
+  emitReply(stream, 'error', 1, { message: '이전 방 오류' })
+  emitReply(stream, 'done', 1)
+  await flushPromises()
+  expect(view.findAll('.message').map((row) => row.text())).toEqual(['새 방 질문'])
+  expect(fetchMock).toHaveBeenCalledTimes(3)
+  const currentStream = TestEventSource.connections.at(-1)!
+  view.unmount()
+  expect(currentStream.close).toHaveBeenCalledOnce()
+})
+
+it('방 전환과 뒤로 가기에서 목록·입력창을 유지하고 늦은 상세 응답을 무시한다', async () => {
+  let finishSecond!: (response: Response) => void
+  const listUrl = '/api/v1/ai/conversations'
+  const fetchMock = vi.fn((url: string | URL) => {
+    const path = new URL(url, window.location.origin).pathname
+    if (path === listUrl) {
+      return Promise.resolve(
+        Response.json({
+          items: [12, 13].map((conversationId) => ({
+            conversationId,
+            mode: 'SYMPTOM',
+            updatedAt: '2026-12-21T10:00:00Z',
+          })),
+          nextCursor: null,
+        }),
+      )
+    }
+    if (path === listUrl + '/12')
+      return Promise.resolve(historyResponse(12, [['USER', 'A방 질문']]))
+    if (path === listUrl + '/13')
+      return new Promise<Response>((resolve) => {
+        finishSecond = resolve
+      })
+    throw new Error('예상하지 않은 요청 ' + path)
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  const { router, view } = await openConsult('/consult?conversationId=12', true)
+  const sidebar = view.get('.conversation-list').element
+  const input = view.get('#consult-message').element
+  const second = view.get('.conversation-row[href$="conversationId=13"]')
+  await second.trigger('click')
+  await flushPromises()
+  expect(second.attributes('aria-current')).toBe('page')
+  expect(view.get('.conversation-list').element).toBe(sidebar)
+  expect(view.get('#consult-message').element).toBe(input)
+  expect(view.get('.send').attributes('disabled')).toBeDefined()
+  expect(view.get('.messages').text()).toContain('불러오는 중')
+  expect(view.text()).not.toContain('A방 질문')
+  await view.get('form').trigger('submit')
+  router.back()
+  await flushPromises()
+  finishSecond(historyResponse(13, [['USER', 'B방 질문']]))
+  await flushPromises()
+  expect(view.get('.conversation-row[aria-current="page"]').text()).toContain('#12')
+  expect(view.get('.message').text()).toBe('A방 질문')
+  expect(view.get('#consult-message').element).toBe(input)
+  expect(view.get('.send').attributes('disabled')).toBeUndefined()
+  expect(
+    fetchMock.mock.calls.map(([url]) => new URL(url, window.location.origin).pathname),
+  ).toEqual(expect.arrayContaining([listUrl, listUrl + '/12', listUrl + '/13']))
+  expect(fetchMock).toHaveBeenCalledTimes(4) // 목록 1회, 상세 A → B → A
+})
+
+it.each([1, 2])('재진입 후 작업 %i가 먼저 완료돼도 작업 ID로 답변을 연결한다', async (first) => {
+  const history: [string, string, number?][] = [['USER', '첫 질문', 1]]
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string, options: RequestInit) => {
+      if (url.endsWith('/csrf')) return csrfResponse()
+      if (options.method === 'POST') {
+        history.push(['USER', '후속 질문', 2])
+        return acceptedMessageResponse(2, '후속 질문')
+      }
+      return historyResponse(12, history)
+    }),
+  )
+  const { view } = await openConsult('/consult?conversationId=12')
+  await view.get('#consult-message').setValue('후속 질문')
+  await view.get('form').trigger('submit')
+  await flushPromises()
+  const stream = TestEventSource.connections[0]!
+  for (const jobId of [first, 3 - first]) {
+    history.push(['ASSISTANT', jobId === 1 ? '첫 답변' : '후속 답변', jobId])
+    emitReply(stream, 'done', jobId)
+    await flushPromises()
+  }
+  expect(view.findAll('.message p').map((row) => row.text())).toEqual([
+    '첫 질문',
+    '첫 답변',
+    '후속 질문',
+    '후속 답변',
+  ])
 })
