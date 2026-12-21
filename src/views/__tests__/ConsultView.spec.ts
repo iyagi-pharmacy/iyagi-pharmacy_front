@@ -510,3 +510,36 @@ it('실패 이벤트를 받지 못해도 방을 다시 열면 저장된 실패 �
   expect(view.get('.send').attributes('disabled')).toBeUndefined()
   view.unmount()
 })
+
+it('실시간 카드와 복원한 카드에서 품목별 상세 링크와 출처를 구분한다', async () => {
+  const cards = [
+    { productId: 71, title: '첫 품목', description: '첫 설명' },
+    { productId: 84, title: '둘째 품목', description: '둘째 설명' },
+    { productId: null, title: 'ID 없는 품목', description: '설명' },
+    { title: '이전 품목', description: '이전 설명' },
+  ].map(card => ({ ...card, sourceName: '공식 출처', sourceUrl: 'https://nedrug.mfds.go.kr/' }))
+  const messages = [{ messageId: 1, jobId: 1, role: 'USER', text: '후보 질문' }]
+  let saved = false
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+    conversationId: 12, mode: 'SYMPTOM', messages, results: saved ? cards.map(card => ({ ...card, messageId: 2 })) : [],
+  })))
+  const { router, view } = await openConsult('/consult?conversationId=12')
+  emitReply(TestEventSource.connections[0]!, 'result', 1, { cards })
+  await flushPromises()
+  function checkLinks() {
+    const rows = view.findAll('.result-card')
+    expect(rows).toHaveLength(4)
+    expect(rows.map(row => row.findAll('a[href^="/drugs/"]')[0]?.attributes('href'))).toEqual([
+      '/drugs/71?conversationId=12', '/drugs/84?conversationId=12', undefined, undefined,
+    ])
+    for (const row of rows) expect(row.get('a[href^="https:"]').text()).toBe('공식 출처')
+  }
+  checkLinks()
+  await router.push('/consult')
+  await flushPromises()
+  saved = true
+  messages.push({ messageId: 2, jobId: 1, role: 'ASSISTANT', text: '후보 답변' })
+  await router.push('/consult?conversationId=12')
+  await flushPromises()
+  checkLinks()
+})

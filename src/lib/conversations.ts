@@ -86,6 +86,7 @@ interface ConversationDetail extends ConversationSummary {
     attachments: { fileName: string }[]
   }[]
   results: {
+    productId?: number | null
     messageId: number
     title: string
     description: string

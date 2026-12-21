@@ -546,6 +546,10 @@ const send = async () => {
                 >{{ card.sourceName || '출처 확인' }}</a
               >
               <span v-else-if="card.sourceName">{{ card.sourceName }}</span>
+              <RouterLink
+                v-if="card.productId && Number.isSafeInteger(card.productId) && card.productId > 0"
+                :to="{ path: '/drugs/' + card.productId, query: { conversationId: currentId } }"
+              >품목 상세 보기</RouterLink>
             </div>
             <div v-if="item.card" class="result-card">
               <strong>{{
@@ -566,10 +570,6 @@ const send = async () => {
                   <dd>다른 아세트아미노펜 제품과 중복 복용하지 마세요.</dd>
                 </div>
               </dl>
-              <RouterLink
-                :to="{ path: '/drugs/1', query: currentId ? { conversationId: currentId } : {} }"
-                >공식 품목 정보 확인</RouterLink
-              >
             </div>
           </article>
         </div>
