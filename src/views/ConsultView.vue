@@ -71,7 +71,13 @@ const displayedMessages = computed(() => {
       rows.push({ ...saved, cards: saved.cards?.length ? saved.cards : job?.cards })
     } else if (message.replyErrorCode === 'AI_JOB_FAILED') {
       // 스트림이 끊긴 동안 실패한 작업도 저장된 질문 상태로 복원한다.
-      rows.push({ from: 'ai', jobId, text: '', status: 'error', error: '요청을 처리하지 못했습니다.' })
+      rows.push({
+        from: 'ai',
+        jobId,
+        text: '',
+        status: 'error',
+        error: '요청을 처리하지 못했습니다.',
+      })
     } else if (job) {
       rows.push({ from: 'ai', ...job })
     }
@@ -183,6 +189,9 @@ watch(currentId, (id, _, onCleanup) => {
     pendingRefresh?.abort()
     const controller = new AbortController()
     pendingRefresh = controller
+
+    // 백그라운드 조회가 멈춰도 다음 복원 주기로 넘어갈 수 있게 한다.
+    const timeoutId = background ? window.setTimeout(() => controller.abort(), 10_000) : undefined
     try {
       const detail = await fetchConversationDetail(id, controller.signal)
       if (controller.signal.aborted || currentId.value !== id) return
@@ -193,6 +202,7 @@ watch(currentId, (id, _, onCleanup) => {
         replyNotice.value = '대화를 갱신하지 못했어요.'
       }
     } finally {
+      if (timeoutId !== undefined) window.clearTimeout(timeoutId)
       if (pendingRefresh === controller) pendingRefresh = undefined
     }
   }
@@ -534,7 +544,9 @@ const send = async () => {
             class="message"
             :class="item.from"
           >
-            <p v-if="item.text">{{ item.from === 'ai' ? formatConsultationText(item.text) : item.text }}</p>
+            <p v-if="item.text">
+              {{ item.from === 'ai' ? formatConsultationText(item.text) : item.text }}
+            </p>
             <small v-if="item.status === 'streaming'" role="status">답변 작성 중…</small>
             <small v-if="item.error" role="alert">{{ item.error }}</small>
             <div v-for="(card, cardIndex) in item.cards" :key="cardIndex" class="result-card">
@@ -549,7 +561,8 @@ const send = async () => {
               <RouterLink
                 v-if="card.productId && Number.isSafeInteger(card.productId) && card.productId > 0"
                 :to="{ path: '/drugs/' + card.productId, query: { conversationId: currentId } }"
-              >품목 상세 보기</RouterLink>
+                >품목 상세 보기</RouterLink
+              >
             </div>
             <div v-if="item.card" class="result-card">
               <strong>{{
