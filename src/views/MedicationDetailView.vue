@@ -1,11 +1,82 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { medications } from '../data/mockData'
+import MedicationReminders from '../components/MedicationReminders.vue'
+import MedicationImage from '../components/MedicationImage.vue'
+import { getMedication, getMedicationProfiles } from '../lib/medicationProfiles'
+import { hasMedicationEnded } from '../lib/medicationDates'
+import { useAuthStore } from '../stores/auth'
+import type { UserMedicationSummary } from '../types/contracts'
 
 const route = useRoute()
-const medication = computed(() => medications.find((item) => item.id === String(route.params.id)))
+const auth = useAuthStore()
+const medication = ref<UserMedicationSummary | null>(null)
+const profileName = ref('')
+const loading = ref(false)
+const error = ref('')
+const retry = ref(0)
+const name = computed(() => medication.value?.drugName || medication.value?.enteredName || '복용약')
+
+watch([() => route.params.id, retry], async ([id], _previous, onCleanup) => {
+  const request = new AbortController()
+  onCleanup(() => request.abort())
+  loading.value = true
+  medication.value = null
+  profileName.value = ''
+  error.value = ''
+  try {
+    const [detail, profiles] = await Promise.all([
+      getMedication(Number(id), request.signal),
+      getMedicationProfiles(request.signal),
+    ])
+    if (request.signal.aborted) return
+    medication.value = detail
+    const profile = profiles.find(({ profileId }) => profileId === detail.profileId)
+    profileName.value = profile?.relationship === 'SELF' ? auth.user?.nickname || profile.name : profile?.name ?? ''
+  } catch (cause) {
+    if (!request.signal.aborted) error.value = cause instanceof Error ? cause.message : '복용약을 불러오지 못했어요.'
+  } finally {
+    if (!request.signal.aborted) loading.value = false
+  }
+}, { immediate: true })
 </script>
 
-<template><main class="page page--narrow"><section v-if="!medication" class="empty-state"><h1>복용약을 찾을 수 없어요</h1><p>복용약 목록에서 다시 선택해 주세요.</p><RouterLink class="btn" to="/medications">내 약으로</RouterLink></section><template v-else><p class="eyebrow">약 상세</p><div class="title-row"><div><h1 class="page-title">{{ medication.name }}</h1><p class="page-lead">{{ medication.profile }}님의 {{ medication.active ? '활성 복용약' : '복용 종료 약' }}</p></div><span class="active">{{ medication.active ? '복용 중' : '복용 종료' }}</span></div><section class="panel details"><h2>복용 정보</h2><dl><div><dt>복용 기간</dt><dd>{{ medication.startedOn }} ~ {{ medication.endedOn || '복용 중' }}</dd></div><div><dt>처방 일수</dt><dd>{{ medication.prescribedDays }}일</dd></div><div><dt>실제 유통기한</dt><dd>{{ medication.expiresOn }}</dd></div><div><dt>복약 알림</dt><dd>{{ medication.schedule }}</dd></div></dl></section><section class="panel official"><h2>공식 품목 정보</h2><p>서버에서 연결된 품목의 효능·효과, 용법·용량, 주의사항과 부작용을 표시하는 영역입니다.</p><p class="notice">허가 자료의 사용기간은 제품의 안정성 자료이며, 보유 중인 제품 포장의 실제 유통기한과 다릅니다.</p></section><div class="actions"><RouterLink class="btn btn--secondary" :to="`/medications/${medication.id}/edit`">정보 수정</RouterLink><RouterLink class="btn" :to="`/reminders/new?medicationId=${medication.id}`">알림 설정</RouterLink></div></template></main></template>
-<style scoped>.title-row{display:flex;justify-content:space-between;gap:20px}.active{align-self:start;padding:7px 12px;border-radius:99px;background:var(--success);color:var(--success-text);font-weight:700}.details,.official{margin-top:22px}.details dl{display:grid;gap:14px}.details dl div{display:grid;grid-template-columns:140px 1fr;gap:12px}.details dt{color:var(--muted)}.details dd{margin:0;font-weight:700}.official p{color:var(--muted)}.notice{padding:15px;background:var(--tinted);border-radius:8px}.actions{display:flex;justify-content:flex-end;gap:8px;margin-top:22px}@media(max-width:480px){.details dl div{grid-template-columns:1fr}.actions{flex-direction:column}.actions a{display:grid;place-items:center}}</style>
+<template>
+  <main class="page page--narrow">
+    <RouterLink :to="{ name: 'medications', query: medication ? { profileId: medication.profileId } : {} }">← 복용약 목록</RouterLink>
+    <p v-if="loading" role="status">복용약을 불러오는 중이에요.</p>
+    <section v-else-if="error" class="panel details">
+      <p role="alert">{{ error }}</p>
+      <button class="btn btn--secondary" type="button" @click="retry++">다시 불러오기</button>
+    </section>
+    <section v-else-if="medication" class="panel details">
+      <header>
+        <MedicationImage :key="medication.imageUrl ?? undefined" :image-url="medication.imageUrl" :name="name" />
+        <h1 class="page-title">{{ name }}</h1>
+      </header>
+      <dl>
+        <div><dt>복약 대상</dt><dd>{{ profileName }}</dd></div>
+        <div><dt>등록 방식</dt><dd>{{ medication.drugId === null ? '직접 입력' : '공식 품목' }}</dd></div>
+        <div><dt>복용 시작일</dt><dd>{{ medication.startedOn }}</dd></div>
+        <div><dt>{{ hasMedicationEnded(medication.endedOn) ? '복용 종료일' : '복용 종료 예정일' }}</dt><dd>{{ medication.endedOn ?? '장기 복용' }}</dd></div>
+        <div><dt>처방 일수</dt><dd>{{ medication.prescribedDays === null ? '미입력' : `${medication.prescribedDays}일` }}</dd></div>
+        <div><dt>보유 약 유통기한</dt><dd>{{ medication.expiresOn ?? '미입력' }}</dd></div>
+      </dl>
+      <div class="actions">
+        <RouterLink v-if="medication.drugId !== null" class="btn btn--secondary" :to="`/drugs/${medication.drugId}`">공식 품목 정보</RouterLink>
+        <RouterLink class="btn" :to="{ name: 'medication-edit', params: { id: medication.medicationId } }">정보 수정</RouterLink>
+      </div>
+    </section>
+    <MedicationReminders v-if="medication" :key="medication.medicationId" :medication-id="medication.medicationId" />
+  </main>
+</template>
+
+<style scoped>
+.details { margin-top: 20px; }
+.details header, .actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.details h1 { margin: 0; }
+.details dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin: 20px 0; }
+.details dt { color: var(--muted); }
+.details dd { margin: 3px 0 0; font-weight: 700; overflow-wrap: anywhere; }
+.actions { justify-content: flex-end; }
+</style>

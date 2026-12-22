@@ -1,6 +1,7 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 import type { UserRole } from '../types/contracts'
+import { useWebPushStore } from './webPush'
 
 const LOGIN_URL = '/api/auth/login'
 const ME_URL = '/api/auth/me'
@@ -78,6 +79,7 @@ async function requestUser(url: string, init?: RequestInit): Promise<AuthUser> {
 }
 
 export const useAuthStore = defineStore('auth', () => {
+  const webPush = useWebPushStore()
   const user = ref<AuthUser | null>(null)
   const profileImageVersion = ref<number | null>(null)
   const initialized = ref(false)
@@ -99,6 +101,7 @@ export const useAuthStore = defineStore('auth', () => {
   function clearSession() {
     invalidateSessionQueries()
     user.value = null
+    webPush.setAccount(null)
   }
 
   function initialize(force = false) {
@@ -111,6 +114,7 @@ export const useAuthStore = defineStore('auth', () => {
       .then((currentUser) => {
         if (requestGeneration !== authGeneration) return
         user.value = currentUser
+        webPush.setAccount(currentUser.id)
         lastAuthErrorCode.value = null
         initializationError.value = ''
       })
@@ -118,6 +122,7 @@ export const useAuthStore = defineStore('auth', () => {
         if (requestGeneration !== authGeneration) return
         if (error instanceof AuthApiError && error.status === 401) {
           user.value = null
+          webPush.setAccount(null)
           lastAuthErrorCode.value = error.code ?? null
           initializationError.value = ''
           return
@@ -148,6 +153,7 @@ export const useAuthStore = defineStore('auth', () => {
     })
     invalidateSessionQueries()
     user.value = currentUser
+    webPush.setAccount(currentUser.id)
     initialized.value = true
     lastAuthErrorCode.value = null
     initializationError.value = ''
@@ -188,19 +194,24 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   async function logout() {
-    const csrfToken = await getCsrfToken('로그아웃 보안 정보를 가져오지 못했습니다.')
-    const response = await fetch(LOGOUT_URL, {
-      method: 'POST',
-      credentials: 'include',
-      headers: { 'X-XSRF-TOKEN': csrfToken },
-    })
-    if (!response.ok) {
-      const body = await readBody(response)
-      const envelope = getEnvelope(body)
-      throw new AuthApiError(envelope?.message || '로그아웃하지 못했습니다.', response.status, envelope?.code)
+    try {
+      await webPush.disconnectBeforeLogout()
+      const csrfToken = await getCsrfToken('로그아웃 보안 정보를 가져오지 못했습니다.')
+      const response = await fetch(LOGOUT_URL, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'X-XSRF-TOKEN': csrfToken },
+      })
+      if (!response.ok) {
+        const body = await readBody(response)
+        const envelope = getEnvelope(body)
+        throw new AuthApiError(envelope?.message || '로그아웃하지 못했습니다.', response.status, envelope?.code)
+      }
+      clearSession()
+      initializationError.value = ''
+    } finally {
+      webPush.finishLogout()
     }
-    clearSession()
-    initializationError.value = ''
   }
 
   return {

@@ -57,18 +57,36 @@ export interface PaymentSummary {
   refundedAt?: string
 }
 
-export interface MedicationProfileSummary { id: number; ownerUserId: number; name: string; relationship: string }
-export interface UserMedicationSummary {
-  id: number
+export type FamilyRelationship = 'PARENT' | 'SPOUSE' | 'CHILD' | 'SIBLING' | 'OTHER'
+export interface MedicationProfileSummary {
   profileId: number
-  drugProductId?: number
-  displayName: string
+  name: string
+  relationship: 'SELF' | FamilyRelationship
+}
+export interface UserMedicationSummary {
+  medicationId: number
+  profileId: number
+  drugId: number | null
+  drugName: string | null
+  enteredName: string | null
+  imageUrl: string | null
   startedOn: string
-  endedOn?: string
-  prescribedDays?: number
-  expiresOn?: string
+  endedOn: string | null
+  prescribedDays: number | null
+  expiresOn: string | null
   status: MedicationStatus
 }
+export interface MedicationReminder {
+  reminderId: number
+  medicationId: number
+  reminderType: 'DOSE'
+  localTime: string
+  weekdays: number[]
+  timeZone: string
+  active: boolean
+  nextTriggerAt: string | null
+}
+
 export interface ReminderSummary {
   id: number
   medicationId: number
