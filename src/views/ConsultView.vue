@@ -11,10 +11,14 @@ import {
 import {
   newReply,
   receiveReplyEvent,
+  isCard,
+  isInteractionCard,
   type StreamingReply,
   type ReplyCard,
 } from '../lib/consultationStream'
 import { formatConsultationText } from '../lib/consultationText'
+import InteractionResultCard from '../components/InteractionResultCard.vue'
+import InteractionDrugPicker, { type DrugPair } from '../components/InteractionDrugPicker.vue'
 import FilePicker from '../components/FilePicker.vue'
 import { conversations, type ConsultationMessage, type ConsultationType } from '../data/mockData'
 import ConversationList from '../components/ConversationList.vue'
@@ -25,11 +29,31 @@ const greeting = (type: ConsultationType): ConsultationMessage => ({
   from: 'ai',
   text:
     type === 'interaction'
-      ? '함께 복용하려는 두 의약품의 정확한 제품명을 알려주세요.'
+      ? '함께 복용하려는 두 약을 검색하고 제조사와 함량을 확인해 선택해 주세요.'
       : type === 'photo'
         ? '약 사진을 올려주세요. 낱알, 포장 또는 처방전 사진을 사용할 수 있어요.'
         : '안녕하세요. 어떤 증상이 가장 불편한가요? 증상이 시작된 시점도 함께 알려주세요.',
 })
+const interactionPair = ref<DrugPair>([null, null])
+const drugNames = ref(new Map<number, string>())
+const restoreNotice = ref('')
+watch(interactionPair, pair => {
+  // 선택을 바꿔도 이전 판정에는 당시 품목명이 남도록 ID별로 보관한다.
+  for (const drug of pair) {
+    if (drug) drugNames.value.set(drug.productId, drug.name)
+  }
+  restoreNotice.value = ''
+})
+// 선택 순서와 무관하게 같은 조합을 식별하고, 유효한 두 품목만 전송한다.
+const pairIds = computed<[number, number] | undefined>(() => {
+  const [a, b] = interactionPair.value
+  if (!a || !b || a.productId === b.productId) return
+  const ids = [a.productId, b.productId]
+  if (!ids.every(id => Number.isSafeInteger(id) && id > 0)) return
+  return a.productId < b.productId ? [a.productId, b.productId] : [b.productId, a.productId]
+})
+let acceptedInteraction: { pair: string; jobId: number } | undefined
+let interactionSubmission: { pair: string; text: string; followUp: boolean; clientMessageId: string } | undefined
 const conversationMode = ref<ConsultationType>('symptom')
 const currentId = ref('')
 type ChatMessage = ConsultationMessage & {
@@ -88,10 +112,24 @@ const displayedMessages = computed(() => {
   }
   return rows
 })
+// 다른 탭의 판정도 이력에 병합되므로 답변 완료 순서가 아닌 최신 질문의 작업을 기준으로 삼는다.
+function latestInteractionPair() {
+  const question = [...messages.value].reverse().find(row => row.from === 'user')
+  const jobId = question?.jobId ?? question?.messageId
+  if (!jobId || question?.replyErrorCode) return
+  const reply = displayedMessages.value.find(row => row.from === 'ai' && row.jobId === jobId)
+  if (reply?.status !== 'done') return
+  const card = reply.cards?.find(isInteractionCard)
+  if (card) return [...card.productIds].sort((a, b) => a - b).join(',')
+  // 카드가 없는 답변은 이 탭에서 접수한 동일 작업의 조합만 신뢰한다.
+  return acceptedInteraction?.jobId === jobId ? acceptedInteraction.pair : undefined
+}
+
 const answering = computed(() => displayedMessages.value.some((row) => row.status === 'streaming'))
 const input = ref(typeof route.query.q === 'string' ? route.query.q : '')
 const selectedPhoto = ref<File | null>(null)
 const mode = computed(() => selectedPhoto.value ? 'photo' : conversationMode.value)
+const needsPair = computed(() => mode.value === 'interaction' && !pairIds.value)
 const photoPicker = ref<InstanceType<typeof FilePicker> | null>(null)
 const photoError = ref('')
 const photoPreviewUrl = ref('')
@@ -206,10 +244,42 @@ function displayHistory(detail: ConversationDetail) {
       jobId: message.jobId ?? undefined,
       from: message.role === 'USER' ? 'user' : 'ai',
       text: message.text,
-      cards: detail.results.filter((card) => card.messageId === message.messageId),
+      cards: detail.results.filter((card) => card.messageId === message.messageId && isCard(card)),
     })
   }
   messages.value = [...saved.entries()].sort(([a], [b]) => a - b).map(([, row]) => row)
+}
+
+// 마지막 질문에 연결된 판정만 복원한다. 실패하거나 대기 중인 질문을 이전 조합으로 대체하지 않는다.
+async function restoreInteraction(signal: AbortSignal) {
+  const question = [...messages.value].reverse().find(row => row.from === 'user')
+  const jobId = question?.jobId ?? question?.messageId
+  if (!jobId || question?.replyErrorCode) return
+  const reply = messages.value.find(row => row.from === 'ai' && row.jobId === jobId)
+  const card = reply?.cards?.find(isInteractionCard)
+  if (!card) return
+
+  // 저장 카드에는 ID만 있어 두 품목의 이름과 함량은 상세 API에서 확인한다.
+  const ids = [...card.productIds].sort((a, b) => a - b)
+  const originalPair = interactionPair.value
+  try {
+    const [first, second] = await Promise.all(ids.map(async id => {
+      const response = await fetch('/api/v1/drugs/' + id, { credentials: 'include', signal })
+      if (!response.ok) throw new Error()
+      const { data } = await response.json()
+      if (data?.productId !== id || typeof data.name !== 'string' || !data.name.trim()) throw new Error()
+      return {
+        productId: id, name: data.name, manufacturer: data.manufacturer,
+        dosageForm: data.dosageForm, strength: data.strength,
+      }
+    }))
+    if (signal.aborted || interactionPair.value !== originalPair || !first || !second) return
+    interactionPair.value = [first, second]
+  } catch {
+    if (!signal.aborted && interactionPair.value === originalPair) {
+      restoreNotice.value = '품목 정보를 불러오지 못했어요. 두 약을 다시 선택해 주세요.'
+    }
+  }
 }
 
 const replyNotice = ref('')
@@ -321,6 +391,11 @@ watch(
 
     onPhoto(null)
     lastPhoto.value = undefined
+    // 다른 상담에 이전에 선택한 두 품목이 따라가지 않도록 한다.
+    drugNames.value.clear()
+    interactionPair.value = [null, null]
+    interactionSubmission = undefined
+    acceptedInteraction = undefined
 
     // 서버 방만 상세 API로 조회한다. demo-로 시작하는 방은 기존 예시 로직이 처리한다.
     if (typeof id === 'string' && !id.startsWith('demo-')) {
@@ -343,7 +418,9 @@ watch(
 
         displayHistory(detail)
         // 증상 상담에서 사진을 보낸 방도 상세에서 돌아오면 사진 후속 질문을 이어간다.
-        conversationMode.value = detail.mode === 'PHOTO' || hasAcceptedPhoto.value ? 'photo' : 'symptom'
+        conversationMode.value = detail.mode === 'INTERACTION' ? 'interaction'
+          : detail.mode === 'PHOTO' || hasAcceptedPhoto.value ? 'photo' : 'symptom'
+        if (detail.mode === 'INTERACTION') void restoreInteraction(controller.signal)
       } catch (error) {
         if (!controller.signal.aborted) {
           detailError.value =
@@ -389,20 +466,6 @@ async function selectMode(type: ConsultationType) {
   await router.replace({ name: 'consult', query: { mode: type, q } })
 }
 
-// 병용 상담의 예시 대화를 로컬 목록에 보관한다.
-const persistDemo = () => {
-  if (!currentId.value) {
-    currentId.value = 'demo-' + crypto.randomUUID()
-    conversations.unshift({
-      id: currentId.value,
-      type: mode.value,
-      title: '새 병용 확인 상담',
-      date: '방금 전',
-      messages: messages.value,
-    })
-    router.replace({ path: '/consult', query: { conversationId: currentId.value } })
-  }
-}
 function onPhoto(file: File | null) {
   photoError.value = ''
   if (file) {
@@ -431,7 +494,7 @@ const openPhotoPicker = async () => {
 }
 
 const send = async (chosenProductId?: number) => {
-  if (roomUnavailable.value || creating.value || answering.value || !hasSelectedType.value) return
+  if (needsPair.value || roomUnavailable.value || creating.value || answering.value || !hasSelectedType.value) return
 
   const text = chosenProductId ? '' : input.value.trim()
   const photo = selectedPhoto.value
@@ -442,100 +505,104 @@ const send = async (chosenProductId?: number) => {
 
   // 입력 검증을 통과한 첫 전송에서만 서버 방을 만든다.
   // 두 번째 전송부터는 이미 받은 currentId를 사용한다.
-  if (mode.value !== 'interaction') {
-    const controller = new AbortController()
-    pendingCreation = controller
-    creating.value = true // 메시지 접수가 끝날 때까지 중복 전송을 막는다.
-    createError.value = ''
+  const ids = mode.value === 'interaction' ? pairIds.value : undefined
+  const requestMode = ids ? 'INTERACTION' : isPhotoMode ? 'PHOTO' : 'SYMPTOM'
+  const controller = new AbortController()
+  pendingCreation = controller
+  creating.value = true // 메시지 접수가 끝날 때까지 중복 전송을 막는다.
+  createError.value = ''
 
-    try {
-      // 첫 전송에서만 방을 생성하며, 생성 실패 시 입력창은 그대로 유지한다.
-      if (!currentId.value || (photo && currentId.value.startsWith('demo-'))) {
-        const id = await createConversation(isPhotoMode ? 'PHOTO' : 'SYMPTOM', controller.signal)
-        if (controller.signal.aborted) return
-        if (currentId.value.startsWith('demo-')) messages.value = []
-        currentId.value = id
-        lastCreatedRoomId.value = id
-      }
+  try {
+    // 첫 전송에서만 방을 생성하며, 생성 실패 시 입력창은 그대로 유지한다.
+    if (!currentId.value || currentId.value.startsWith('demo-')) {
+      const id = await createConversation(requestMode, controller.signal)
+      if (controller.signal.aborted) return
+      if (currentId.value.startsWith('demo-')) messages.value = []
+      currentId.value = id
+      lastCreatedRoomId.value = id
+    }
 
-      // 재시도할 때도 주소가 아직 이전 화면이면 같은 방으로 다시 이동한다.
-      const id = currentId.value
-      if (route.query.conversationId !== id) {
-        await router.replace({ name: 'consult', query: { conversationId: id } })
-        if (controller.signal.aborted) return
-
-        // 실제로 해당 방에 도착한 뒤에만 아래의 sendConsultationMessage()를 실행한다.
-        if (route.name !== 'consult' || route.query.conversationId !== id) {
-          throw new Error('상담방을 열지 못했어요. 다시 시도해 주세요.')
-        }
-      }
-
-      // 메시지 접수만 실패했다면 검증된 파일 ID와 동일한 전송 키로 다시 시도한다.
-      if (photo && uploadedPhotoId === undefined) {
-        const fileId = await uploadConsultationPhoto(photo, selectedMime.value, controller.signal)
-        if (controller.signal.aborted) return
-        uploadedPhotoId = fileId
-      }
-      // 품목 선택은 빈 본문으로, 이후 질문은 같은 품목 ID와 사용자가 작성한 본문으로 보낸다.
-      const selectedProductId = isPhotoMode && !photo
-        ? chosenProductId ?? selectedProduct.value?.productId ?? undefined
-        : undefined
-      if (isPhotoMode && (photoSubmission?.text !== text || photoSubmission?.selectedProductId !== selectedProductId)) {
-        photoSubmission = { text, selectedProductId, clientMessageId: crypto.randomUUID() }
-      }
-      const result = await sendConsultationMessage(
-        id,
-        isPhotoMode ? { mode: 'PHOTO', fileId: uploadedPhotoId, selectedProductId } : { mode: 'SYMPTOM' },
-        text,
-        photoSubmission?.clientMessageId ?? crypto.randomUUID(),
-        controller.signal,
-      )
+    // 재시도할 때도 주소가 아직 이전 화면이면 같은 방으로 다시 이동한다.
+    const id = currentId.value
+    if (route.query.conversationId !== id) {
+      await router.replace({ name: 'consult', query: { conversationId: id } })
       if (controller.signal.aborted) return
 
-      // 서버가 접수한 질문을 표시한 뒤에만 입력창을 비운다.
-      const accepted = result.message
-      const existing = messages.value.find(item => item.messageId === accepted.messageId)
-      if (!existing) {
-        messages.value.push({ messageId: accepted.messageId, from: 'user', jobId: result.jobId, text: accepted.text, hasPhoto: !!photo, selectedProductId })
-      } else if (photo) {
-        existing.hasPhoto = true
-      }
-      const reply = jobs.value.get(result.jobId) ?? newReply(result.jobId)
-      reply.questionId = accepted.messageId
-      jobs.value.set(result.jobId, reply)
-      if (!chosenProductId) input.value = ''
-      if (photo && uploadedPhotoId !== undefined) {
-        conversationMode.value = 'photo'
-        lastPhoto.value = { file: photo, fileId: uploadedPhotoId, jobId: result.jobId, text }
-      }
-      if (isPhotoMode) onPhoto(null)
-      void refreshCurrentRoom?.()
-    } catch (error) {
-      if (!controller.signal.aborted) {
-        createError.value =
-          error instanceof Error && !(error instanceof TypeError)
-            ? error.message
-            : '질문을 보내지 못했어요. 연결을 확인해 주세요.'
-      }
-      // 입력과 이미 생성된 방 ID는 유지한다.
-    } finally {
-      if (pendingCreation === controller) {
-        pendingCreation = undefined
-        creating.value = false
+      // 실제로 해당 방에 도착한 뒤에만 아래의 sendConsultationMessage()를 실행한다.
+      if (route.name !== 'consult' || route.query.conversationId !== id) {
+        throw new Error('상담방을 열지 못했어요. 다시 시도해 주세요.')
       }
     }
 
-    return // 증상 질문이 아래 예시 대화 코드에서 두 번 표시되는 것을 막는다.
-  }
+    // 메시지 접수만 실패했다면 검증된 파일 ID와 동일한 전송 키로 다시 시도한다.
+    if (photo && uploadedPhotoId === undefined) {
+      const fileId = await uploadConsultationPhoto(photo, selectedMime.value, controller.signal)
+      if (controller.signal.aborted) return
+      uploadedPhotoId = fileId
+    }
+    // 품목 선택은 빈 본문으로, 이후 질문은 같은 품목 ID와 사용자가 작성한 본문으로 보낸다.
+    const selectedProductId = isPhotoMode && !photo
+      ? chosenProductId ?? selectedProduct.value?.productId ?? undefined
+      : undefined
+    if (isPhotoMode && (photoSubmission?.text !== text || photoSubmission?.selectedProductId !== selectedProductId)) {
+      photoSubmission = { text, selectedProductId, clientMessageId: crypto.randomUUID() }
+    }
+    // 완료된 동일 조합만 후속 질문으로 보낸다. 판정 실패나 품목 변경 시 두 ID를 다시 보낸다.
+    const pair = ids?.join(',')
+    const followUp = !!pair && pair === latestInteractionPair()
+    if (pair) {
+      // 이력 갱신으로 ID 포함 여부가 달라지면 재시도 요청의 본문도 달라진다.
+      if (interactionSubmission?.pair !== pair || interactionSubmission.text !== text ||
+          interactionSubmission.followUp !== followUp) {
+        interactionSubmission = { pair, text, followUp, clientMessageId: crypto.randomUUID() }
+      }
+    }
+    const result = await sendConsultationMessage(
+      id,
+      ids ? { mode: 'INTERACTION', productIds: followUp ? undefined : ids }
+        : isPhotoMode ? { mode: 'PHOTO', fileId: uploadedPhotoId, selectedProductId } : { mode: 'SYMPTOM' },
+      text,
+      interactionSubmission?.clientMessageId ?? photoSubmission?.clientMessageId ?? crypto.randomUUID(),
+      controller.signal,
+    )
+    if (controller.signal.aborted) return
 
-  // 병용 상담은 기존 예시 대화를 유지한다.
-  messages.value.push({ from: 'user', text })
-  input.value = ''
-  messages.value.push({
-    from: 'ai',
-    text: '입력한 품목을 기준으로 DUR 정보를 확인했어요. 성분 중복과 병용 주의 여부를 약사와 다시 확인해 주세요.',
-  })
-  persistDemo()
+    // 서버가 접수한 질문을 표시한 뒤에만 입력창을 비운다.
+    if (pair) {
+      acceptedInteraction = { pair, jobId: result.jobId }
+      interactionSubmission = undefined
+    }
+    const accepted = result.message
+    const existing = messages.value.find(item => item.messageId === accepted.messageId)
+    if (!existing) {
+      messages.value.push({ messageId: accepted.messageId, from: 'user', jobId: result.jobId, text: accepted.text, hasPhoto: !!photo, selectedProductId })
+    } else if (photo) {
+      existing.hasPhoto = true
+    }
+    const reply = jobs.value.get(result.jobId) ?? newReply(result.jobId)
+    reply.questionId = accepted.messageId
+    jobs.value.set(result.jobId, reply)
+    if (!chosenProductId) input.value = ''
+    if (photo && uploadedPhotoId !== undefined) {
+      conversationMode.value = 'photo'
+      lastPhoto.value = { file: photo, fileId: uploadedPhotoId, jobId: result.jobId, text }
+    }
+    if (isPhotoMode) onPhoto(null)
+    void refreshCurrentRoom?.()
+  } catch (error) {
+    if (!controller.signal.aborted) {
+      createError.value =
+        error instanceof Error && !(error instanceof TypeError)
+          ? error.message
+          : '질문을 보내지 못했어요. 연결을 확인해 주세요.'
+    }
+    // 입력과 이미 생성된 방 ID는 유지한다.
+  } finally {
+    if (pendingCreation === controller) {
+      pendingCreation = undefined
+      creating.value = false
+    }
+  }
 }
 async function retryPhoto(jobId?: number) {
   const previous = lastPhoto.value
@@ -621,7 +688,7 @@ async function retryPhoto(jobId?: number) {
           </div>
 
           <p v-else-if="currentId && messages.length === 0">아직 저장된 메시지가 없어요.</p>
-          <p v-if="creating" role="status">{{ mode === 'photo' ? '상담 메시지를 전송하고 있어요.' : '상담방을 만들고 있어요.' }}</p>
+          <p v-if="creating" role="status">{{ mode !== 'symptom' ? '상담 메시지를 전송하고 있어요.' : '상담방을 만들고 있어요.' }}</p>
           <div v-if="replyNotice" role="status">
             {{ replyNotice }}
             <button type="button" @click="refreshCurrentRoom?.()">대화 다시 불러오기</button>
@@ -666,35 +733,38 @@ async function retryPhoto(jobId?: number) {
               <button v-else-if="item.status === 'error' || (item.status === 'done' && !item.cards?.length)"
                 type="button" :disabled="creating || answering" @click="openPhotoPicker">사진 다시 첨부</button>
             </template>
-            <div v-for="(card, cardIndex) in item.cards" :key="cardIndex" class="result-card">
-              <strong>{{ card.title }}</strong
-              >
-              <dl v-if="card.matchedClues?.length">
-                <div v-for="(clue, clueIndex) in card.matchedClues" :key="clueIndex">
-                  <dt>{{ clueLabels[clue.field] ?? clue.field }}</dt><dd>{{ clue.value }}</dd>
-                </div>
-              </dl>
-              <span v-else>{{ formatConsultationText(card.description) }}</span>
-              <a
-                v-if="card.sourceUrl && /^https?:\/\//i.test(card.sourceUrl)"
-                :href="card.sourceUrl"
-                >{{ card.sourceName || '출처 확인' }}</a
-              >
-              <span v-else-if="card.sourceName">{{ card.sourceName }}</span>
-              <button
-                v-if="mode === 'photo' && latestPhotoJob && item.jobId === latestPhotoJob && card.productId && Number.isSafeInteger(card.productId) && card.productId > 0"
-                type="button"
-                class="choose-drug"
-                :aria-pressed="selectedProduct?.productId === card.productId"
-                :disabled="creating || answering || roomUnavailable || !!selectedPhoto || selectedProduct?.productId === card.productId"
-                @click="send(card.productId)"
-              >{{ selectedProduct?.productId === card.productId ? '선택한 약' : '이 약으로 상담하기' }}</button>
-              <RouterLink
-                v-if="card.productId && Number.isSafeInteger(card.productId) && card.productId > 0"
-                :to="{ path: '/drugs/' + card.productId, query: { conversationId: currentId } }"
-                >품목 상세 보기</RouterLink
-              >
-            </div>
+            <template v-for="(card, cardIndex) in item.cards" :key="cardIndex">
+              <InteractionResultCard v-if="isInteractionCard(card)" :card="card" :names="drugNames" />
+              <div v-else class="result-card">
+                <strong>{{ card.title }}</strong
+                >
+                <dl v-if="card.matchedClues?.length">
+                  <div v-for="(clue, clueIndex) in card.matchedClues" :key="clueIndex">
+                    <dt>{{ clueLabels[clue.field] ?? clue.field }}</dt><dd>{{ clue.value }}</dd>
+                  </div>
+                </dl>
+                <span v-else>{{ formatConsultationText(card.description) }}</span>
+                <a
+                  v-if="card.sourceUrl && /^https?:\/\//i.test(card.sourceUrl)"
+                  :href="card.sourceUrl"
+                  >{{ card.sourceName || '출처 확인' }}</a
+                >
+                <span v-else-if="card.sourceName">{{ card.sourceName }}</span>
+                <button
+                  v-if="mode === 'photo' && latestPhotoJob && item.jobId === latestPhotoJob && card.productId && Number.isSafeInteger(card.productId) && card.productId > 0"
+                  type="button"
+                  class="choose-drug"
+                  :aria-pressed="selectedProduct?.productId === card.productId"
+                  :disabled="creating || answering || roomUnavailable || !!selectedPhoto || selectedProduct?.productId === card.productId"
+                  @click="send(card.productId)"
+                >{{ selectedProduct?.productId === card.productId ? '선택한 약' : '이 약으로 상담하기' }}</button>
+                <RouterLink
+                  v-if="card.productId && Number.isSafeInteger(card.productId) && card.productId > 0"
+                  :to="{ path: '/drugs/' + card.productId, query: { conversationId: currentId } }"
+                  >품목 상세 보기</RouterLink
+                >
+              </div>
+            </template>
             <div v-if="item.card" class="result-card">
               <strong>{{
                 item.card === 'photo' ? '식별 후보 · 타이레놀정 500mg' : '타이레놀정 500mg'
@@ -716,11 +786,14 @@ async function retryPhoto(jobId?: number) {
               </dl>
             </div>
           </article>
+          <p v-if="restoreNotice" role="status">{{ restoreNotice }}</p>
+          <InteractionDrugPicker v-if="mode === 'interaction'" v-model="interactionPair" :inert="creating || answering" />
         </div>
       </div>
-      <form v-if="hasSelectedType" class="chat-input" @submit.prevent="send()">
+      <form v-if="hasSelectedType" class="chat-input" :class="{ 'interaction-input': mode === 'interaction' }" @submit.prevent="send()">
         <button
           type="button"
+          v-if="mode !== 'interaction'"
           aria-label="사진 첨부"
           :disabled="creating || answering || roomUnavailable"
           @click="openPhotoPicker"
@@ -733,12 +806,12 @@ async function retryPhoto(jobId?: number) {
           :readonly="creating || roomUnavailable"
           :placeholder="
             mode === 'interaction'
-              ? '두 의약품 이름을 입력하세요'
+              ? '병용에 관한 질문을 입력하세요'
               : mode === 'photo'
                 ? (hasAcceptedPhoto ? '후속 질문을 입력하거나 사진을 추가하세요' : '첫 질문에는 사진을 첨부해 주세요')
                 : '증상이나 약 이름을 입력하세요'
           "
-        /><button class="send" type="submit" :disabled="creating || answering || roomUnavailable || (mode === 'photo' ? !canSendPhotoMessage : !input.trim())">
+        /><button class="send" type="submit" :disabled="needsPair || creating || answering || roomUnavailable || (mode === 'photo' ? !canSendPhotoMessage : !input.trim())">
           전송
         </button>
       </form>
@@ -949,6 +1022,7 @@ h2 { overflow-wrap: anywhere; }
   padding: 14px;
   border-top: 1px solid var(--border);
 }
+.chat-input.interaction-input { grid-template-columns: minmax(0, 1fr) auto; }
 .chat-input input {
   min-width: 0;
   border: 0;

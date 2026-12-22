@@ -905,3 +905,356 @@ it('제목 더블클릭은 이동 없이 편집하고 바깥 클릭은 저장하
     view.unmount()
   }
 })
+
+function stubDrugDialog(dialog: HTMLDialogElement) {
+  // jsdom에서 지원하지 않는 네이티브 대화상자 동작만 대체한다.
+  dialog.showModal = () => { dialog.open = true }
+  dialog.close = () => {
+    dialog.open = false
+    dialog.dispatchEvent(new Event('close'))
+  }
+}
+
+it('병용 상담에서 품목 ID로 중복을 막고 두 약을 교체하거나 삭제한다', async () => {
+  const drugs = [11, 22, 33].map((productId) => ({
+    productId,
+    name: '같은이름정',
+    manufacturer: '제조사' + productId,
+    dosageForm: '정제',
+    strength: '10mg',
+  }))
+  const fetchMock = vi.fn(async () => Response.json({ data: { items: drugs, hasNext: false } }))
+  vi.stubGlobal('fetch', fetchMock)
+  const { view } = await openConsult('/consult?mode=interaction')
+  stubDrugDialog(view.get('dialog').element as HTMLDialogElement)
+  async function search(label: string) {
+    await view.get(`[aria-label="${label}"]`).trigger('click')
+    await view.get('dialog input').setValue('같은이름')
+    await view.get('dialog form').trigger('submit')
+    await flushPromises()
+    return view.findAll('dialog .result')
+  }
+
+  await view.get('#consult-message').setValue('함께 먹어도 될까요?')
+  const first = await search('1번 약 검색')
+  expect(fetchMock).toHaveBeenCalledWith(
+    '/api/v1/drugs?query=' + encodeURIComponent('같은이름') + '&page=0',
+    expect.anything(),
+  )
+  await first[0]!.trigger('click')
+  expect(view.get('.send').attributes('disabled')).toBeDefined()
+  const second = await search('2번 약 검색')
+  expect(second[0]!.attributes('disabled')).toBeDefined()
+  await second[1]!.trigger('click')
+  expect(view.get('.send').attributes('disabled')).toBeUndefined()
+  const replacement = await search('1번 약 교체')
+  expect(replacement[1]!.attributes('disabled')).toBeDefined()
+  await replacement[2]!.trigger('click')
+  expect(view.get('.picker .info').text()).toContain('제조사33')
+  await view.get('[aria-label="2번 약 삭제"]').trigger('click')
+  expect(view.findAll('.picker .info')).toHaveLength(1)
+  expect(view.get('.send').attributes('disabled')).toBeDefined()
+  expect(fetchMock).toHaveBeenCalledTimes(3)
+})
+
+it('병용 접수 재시도는 같은 키를 쓰고 완료된 조합의 후속 질문만 품목 ID를 생략한다', async () => {
+  const rooms: unknown[] = []
+  const requests: { mode: string; productIds?: number[]; text: string; clientMessageId: string }[] = []
+  const base = '/api/v1/ai/conversations'
+  vi.stubGlobal('fetch', vi.fn(async (url: string, options: RequestInit) => {
+    if (url === '/api/auth/csrf') return csrfResponse()
+    if (url === base) {
+      rooms.push(JSON.parse(String(options.body)))
+      return Response.json({ conversationId: 55 }, { status: 201 })
+    }
+    if (url === base + '/55') {
+      return Response.json({ conversationId: 55, mode: 'INTERACTION', messages: [], results: [] })
+    }
+    if (url === base + '/55/messages') {
+      const body = JSON.parse(String(options.body))
+      requests.push(body)
+      if (requests.length === 1) throw new TypeError('연결 끊김')
+      return acceptedMessageResponse(requests.length - 1, body.text)
+    }
+    throw new Error(url)
+  }))
+  const { view, router } = await openConsult('/consult?mode=interaction')
+  const choose = (id: number) => {
+    view.getComponent({ name: 'InteractionDrugPicker' }).vm.$emit('update:modelValue', [
+      { productId: 22, name: '가정' }, { productId: id, name: '나정' },
+    ])
+  }
+  async function submit(text: string) {
+    await view.get('#consult-message').setValue(text)
+    await view.get('.chat-input').trigger('submit')
+    await flushPromises()
+  }
+  choose(11)
+  await submit('병용 확인')
+  expect(router.currentRoute.value.query.conversationId).toBe('55')
+  expect(view.get<HTMLInputElement>('#consult-message').element.value).toBe('병용 확인')
+  await view.get('[role="alert"] button').trigger('click')
+  await flushPromises()
+  expect(requests[0]).toEqual({
+    mode: 'INTERACTION', text: '병용 확인', productIds: [11, 22], clientMessageId: expect.any(String),
+  })
+  expect(requests[1]).toEqual(requests[0])
+  const stream = TestEventSource.connections[0]!
+  expect(stream.url).toBe(base + '/55/events')
+  emitReply(stream, 'delta', 1, { text: '판정 답변' })
+  emitReply(stream, 'done', 1)
+  await flushPromises()
+  expect(view.text()).toContain('판정 답변')
+  await submit('근거가 뭔가요?')
+  expect(requests[2]).toEqual({
+    mode: 'INTERACTION', text: '근거가 뭔가요?', clientMessageId: expect.any(String),
+  })
+  expect(requests[2]!.clientMessageId).not.toBe(requests[1]!.clientMessageId)
+  emitReply(stream, 'done', 2)
+  await flushPromises()
+  choose(33)
+  await submit('다른 조합')
+  expect(requests[3]?.productIds).toEqual([22, 33])
+  emitReply(stream, 'error', 3, { message: '분석 실패' })
+  await flushPromises()
+  await submit('다른 조합')
+  expect(requests[4]?.productIds).toEqual([22, 33])
+  expect(requests[4]!.clientMessageId).not.toBe(requests[3]!.clientMessageId)
+  expect(rooms).toEqual([{ mode: 'INTERACTION' }])
+  expect(TestEventSource.connections).toHaveLength(1)
+  view.unmount()
+})
+
+function durCard(result: string) {
+  return {
+    type: 'INTERACTION', productIds: [11, 22], result,
+    title: 'DUR 결과', description: '조회 근거', reason: '조회 근거',
+    dataAsOf: result === 'UNDETERMINED' ? null : '2026-12-01',
+    sources: result === 'UNDETERMINED' ? [] : [
+      { name: '식약처', url: 'https://example.org/dur' },
+      { name: '추가 자료', url: 'javascript:alert(1)' },
+    ],
+  }
+}
+
+it.each([
+  ['RULE_MATCHED', '병용금기 규칙 확인'],
+  ['NO_RULE_FOUND', '조회 범위 내 병용금기 규칙 없음'],
+  ['UNDETERMINED', '병용 판정 불가'],
+] as const)('SSE 병용 판정 %s의 근거와 출처를 구분해 표시한다', async (result, title) => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+    conversationId: 55, mode: 'INTERACTION',
+    messages: [{ role: 'USER', messageId: 1, jobId: 1, text: '질문' }], results: [],
+  })))
+  const { view } = await openConsult('/consult?conversationId=55')
+  const stream = TestEventSource.connections[0]!
+  emitReply(stream, 'result', 1, { cards: [durCard(result)] })
+  await flushPromises()
+  const card = view.get('.dur-card')
+  expect(card.text()).toContain(title)
+  expect(card.text()).toContain('조회 근거')
+  if (result === 'UNDETERMINED') {
+    expect(card.text()).toContain('출처 정보 없음')
+    expect(card.find('a').exists()).toBe(false)
+  } else {
+    expect(card.text()).toContain('2026-12-01')
+    expect(card.findAll('a')).toHaveLength(1)
+    expect(card.get('a').attributes('href')).toBe('https://example.org/dur')
+    expect(card.text()).toContain('추가 자료')
+  }
+  if (result === 'NO_RULE_FOUND') expect(card.text()).toContain('안전하다고 판단할 수 없어요')
+  view.unmount()
+})
+
+it.each([true, false])('저장된 DUR 카드 복원 시 품목 상세 조회 성공 여부에 따라 후속 질문을 제어한다 (%s)', async success => {
+  const sent: unknown[] = []
+  vi.stubGlobal('fetch', vi.fn(async (url: string, options: RequestInit) => {
+    if (url === '/api/v1/ai/conversations/55') return Response.json({
+      conversationId: 55, mode: 'INTERACTION',
+      messages: [
+        { role: 'USER', messageId: 1, jobId: 1, text: '질문' },
+        { role: 'ASSISTANT', messageId: 2, jobId: 1, text: '답변' },
+      ],
+      results: [{ ...durCard('RULE_MATCHED'), messageId: 2 }],
+    })
+    if (url.startsWith('/api/v1/drugs/')) {
+      const productId = Number(url.split('/').pop())
+      if (!success && productId === 22) return new Response(null, { status: 404 })
+      return Response.json({ data: { productId, name: '제품' + productId, strength: '10mg' } })
+    }
+    if (url === '/api/auth/csrf') return csrfResponse()
+    if (url === '/api/v1/ai/conversations/55/messages') {
+      sent.push(JSON.parse(String(options.body)))
+      return acceptedMessageResponse(3, '근거는?')
+    }
+    throw new Error(url)
+  }))
+  const { view } = await openConsult('/consult?conversationId=55')
+  expect(view.get('.dur-card').text()).toContain('조회 근거')
+  await view.get('#consult-message').setValue('근거는?')
+  if (success) {
+    expect(view.get('.dur-card').text()).toContain('제품11 + 제품22')
+    expect(view.findAll('.picker .info')).toHaveLength(2)
+    await view.get('.chat-input').trigger('submit')
+    await flushPromises()
+    expect(sent).toEqual([{ mode: 'INTERACTION', text: '근거는?', clientMessageId: expect.any(String) }])
+  } else {
+    expect(view.text()).toContain('두 약을 다시 선택해 주세요')
+    expect(view.get('.send').attributes('disabled')).toBeDefined()
+    expect(view.findAll('.picker .info')).toHaveLength(0)
+  }
+  view.unmount()
+})
+
+it('교체 검색이 실패해도 원래 품목과 질문을 유지하고 같은 검색어로 재시도한다', async () => {
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValueOnce(Response.json({
+      data: { items: [{ productId: 33, name: '교체정' }], hasNext: false },
+    }))
+  vi.stubGlobal('fetch', fetchMock)
+  const { view } = await openConsult('/consult?mode=interaction')
+  stubDrugDialog(view.get('dialog').element as HTMLDialogElement)
+  view.getComponent({ name: 'InteractionDrugPicker' }).vm.$emit('update:modelValue', [
+    { productId: 11, name: '기존정' }, { productId: 22, name: '유지정' },
+  ])
+  await view.get('#consult-message').setValue('병용 질문')
+  await view.get('[aria-label="1번 약 교체"]').trigger('click')
+  await view.get('dialog input').setValue('교체')
+  await view.get('dialog form').trigger('submit')
+  await flushPromises()
+  expect(view.get('dialog [role="status"]').text()).toContain('검색하지 못했어요')
+  expect(view.get('.picker .info').text()).toContain('기존정')
+  await view.get('dialog form').trigger('submit')
+  await flushPromises()
+  expect(fetchMock.mock.calls[1]?.[0]).toBe(fetchMock.mock.calls[0]?.[0])
+  await view.get('dialog .result').trigger('click')
+  expect(view.findAll('.picker .info').map(row => row.text())).toEqual(['교체정', '유지정'])
+  expect(view.get<HTMLInputElement>('#consult-message').element.value).toBe('병용 질문')
+  view.unmount()
+})
+
+it('잘못된 병용 조합과 알 수 없는 판정은 저장 이력과 실시간 결과 모두에서 제외한다', async () => {
+  const invalid = [
+    { ...durCard('RULE_MATCHED'), productIds: [11, 11] },
+    { ...durCard('RULE_MATCHED'), productIds: [11] },
+    durCard('UNKNOWN'),
+  ]
+  const fetchMock = vi.fn(async () => Response.json({
+    conversationId: 55, mode: 'INTERACTION',
+    messages: [
+      { role: 'USER', messageId: 1, jobId: 1, text: '질문' },
+      { role: 'ASSISTANT', messageId: 2, jobId: 1, text: '저장된 답변' },
+    ],
+    results: invalid.map(card => ({ ...card, messageId: 2 })),
+  }))
+  vi.stubGlobal('fetch', fetchMock)
+  const { view } = await openConsult('/consult?conversationId=55')
+  expect(view.text()).toContain('저장된 답변')
+  expect(fetchMock).toHaveBeenCalledTimes(1)
+  expect(view.text()).not.toContain('조회 근거')
+  const stream = TestEventSource.connections[0]!
+  emitReply(stream, 'result', 1, { cards: [...invalid, durCard('UNDETERMINED')] })
+  await flushPromises()
+  expect(view.findAll('.dur-card')).toHaveLength(1)
+  expect(view.get('.dur-card').text()).toContain('병용 판정 불가')
+  expect(view.find('.result-card').exists()).toBe(false)
+  view.unmount()
+})
+
+it('마지막 병용 요청이 실패하면 이전 판정은 표시하되 해당 조합을 자동 선택하지 않는다', async () => {
+  const fetchMock = vi.fn(async () => Response.json({
+    conversationId: 55, mode: 'INTERACTION',
+    messages: [
+      { role: 'USER', messageId: 1, jobId: 1, text: '첫 조합' },
+      { role: 'ASSISTANT', messageId: 2, jobId: 1, text: '첫 답변' },
+      { role: 'USER', messageId: 3, jobId: 3, text: '새 조합', replyErrorCode: 'AI_JOB_FAILED' },
+    ],
+    results: [{ ...durCard('NO_RULE_FOUND'), messageId: 2 }],
+  }))
+  vi.stubGlobal('fetch', fetchMock)
+  const { view } = await openConsult('/consult?conversationId=55')
+  expect(view.get('.dur-card').text()).toContain('조회 범위 내 병용금기 규칙 없음')
+  expect(view.get('.message [role="alert"]').text()).toContain('처리하지 못했습니다')
+  expect(view.findAll('.picker .info')).toHaveLength(0)
+  await view.get('#consult-message').setValue('다시 확인')
+  await view.get('.chat-input').trigger('submit')
+  await flushPromises()
+  expect(view.get('.send').attributes('disabled')).toBeDefined()
+  expect(fetchMock).toHaveBeenCalledTimes(1)
+  view.unmount()
+})
+
+it('다른 상담으로 이동하면 늦게 도착한 이전 방의 품목 정보를 복원하지 않는다', async () => {
+  let finish!: (response: Response) => void
+  const pending = new Promise<Response>(resolve => { finish = resolve })
+  const signals: AbortSignal[] = []
+  vi.stubGlobal('fetch', vi.fn(async (url: string, options: RequestInit) => {
+    if (url === '/api/v1/ai/conversations/55') return Response.json({
+      conversationId: 55, mode: 'INTERACTION',
+      messages: [
+        { role: 'USER', messageId: 1, jobId: 1, text: '이전 질문' },
+        { role: 'ASSISTANT', messageId: 2, jobId: 1, text: '이전 답변' },
+      ],
+      results: [{ ...durCard('RULE_MATCHED'), messageId: 2 }],
+    })
+    signals.push(options.signal as AbortSignal)
+    if (url === '/api/v1/drugs/22') return pending
+    return Response.json({ data: { productId: 11, name: '이전 품목' } })
+  }))
+  const { view, router } = await openConsult('/consult?conversationId=55')
+  expect(signals).toHaveLength(2)
+  await router.push('/consult?mode=interaction')
+  finish(Response.json({ data: { productId: 22, name: '늦은 품목' } }))
+  await flushPromises()
+  expect(signals.every(signal => signal.aborted)).toBe(true)
+  expect(view.find('.dur-card').exists()).toBe(false)
+  expect(view.findAll('.picker .info')).toHaveLength(0)
+  expect(view.text()).not.toContain('늦은 품목')
+  view.unmount()
+})
+
+it.each([
+  { latest: [22, 33], expected: [11, 22] },
+  { latest: [11, 22], expected: undefined },
+])('다른 탭의 최신 판정 $latest 과 현재 선택이 다를 때만 두 ID를 다시 전송한다', async ({ latest, expected }) => {
+  const room = '/api/v1/ai/conversations/55'
+  const messages = [
+    { role: 'USER', messageId: 1, jobId: 1, text: '첫 질문' },
+    { role: 'ASSISTANT', messageId: 2, jobId: 1, text: '첫 답변' },
+  ]
+  const results = [{ ...durCard('RULE_MATCHED'), messageId: 2 }]
+  const sent: unknown[] = []
+  vi.stubGlobal('fetch', vi.fn(async (url: string, options: RequestInit) => {
+    if (url === room) return Response.json({ conversationId: 55, mode: 'INTERACTION', messages, results })
+    if (url.startsWith('/api/v1/drugs/')) {
+      const productId = Number(url.split('/').pop())
+      return Response.json({ data: { productId, name: '제품' + productId } })
+    }
+    if (url === '/api/auth/csrf') return csrfResponse()
+    if (url === room + '/messages') {
+      sent.push(JSON.parse(String(options.body)))
+      return acceptedMessageResponse(5, '근거는?')
+    }
+    throw new Error(url)
+  }))
+  const { view } = await openConsult('/consult?conversationId=55')
+  // 다른 탭에서 같은 방에 새 판정을 저장한 뒤 이 탭의 SSE 완료 이벤트로 이력을 갱신한다.
+  messages.push(
+    { role: 'USER', messageId: 3, jobId: 3, text: '다른 탭 질문' },
+    { role: 'ASSISTANT', messageId: 4, jobId: 3, text: '다른 탭 답변' },
+  )
+  results.push({ ...durCard('NO_RULE_FOUND'), messageId: 4, productIds: latest })
+  emitReply(TestEventSource.connections[0]!, 'done', 3)
+  await flushPromises()
+  expect(view.text()).toContain('다른 탭 답변')
+  expect(view.findAll('.picker .info').map(row => row.text())).toEqual(['제품11', '제품22'])
+  await view.get('#consult-message').setValue('근거는?')
+  await view.get('.chat-input').trigger('submit')
+  await flushPromises()
+  expect(sent).toStrictEqual([{
+    mode: 'INTERACTION', text: '근거는?', clientMessageId: expect.any(String),
+    ...(expected ? { productIds: expected } : {}),
+  }])
+  view.unmount()
+})

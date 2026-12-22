@@ -1,3 +1,5 @@
+import type { ReplyCard } from './consultationStream'
+
 // crsf 토큰을 가져오는 함수
 async function fetchCsrfToken(signal: AbortSignal): Promise<string> {
   const response = await fetch('/api/auth/csrf', {
@@ -15,7 +17,7 @@ async function fetchCsrfToken(signal: AbortSignal): Promise<string> {
   return token
 }
 
-export async function createConversation(mode: 'SYMPTOM' | 'PHOTO', signal: AbortSignal): Promise<string> {
+export async function createConversation(mode: ConsultationRequest['mode'], signal: AbortSignal): Promise<string> {
   // 세션 쿠키와 함께 발급받은 CSRF 토큰을 상태 변경 요청에 전달한다.
   const token = await fetchCsrfToken(signal)
   if (typeof token !== 'string' || !token) throw new Error('보안 정보를 확인할 수 없어요.')
@@ -99,15 +101,7 @@ interface ConversationDetail extends ConversationSummary {
     createdAt: string
     attachments: { fileName: string }[]
   }[]
-  results: {
-    matchedClues?: { field: string; value: string }[] | null
-    productId?: number | null
-    messageId: number
-    title: string
-    description: string
-    sourceName: string
-    sourceUrl: string
-  }[]
+  results: (ReplyCard & { messageId: number })[]
 }
 
 interface AcceptedMessageResponse {
@@ -174,7 +168,11 @@ export async function uploadConsultationPhoto(file: File, mimeType: string, sign
   return fileId
 }
 
-type ConsultationRequest = { mode: 'SYMPTOM' } | { mode: 'PHOTO'; fileId?: number; selectedProductId?: number }
+type ConsultationRequest =
+  | { mode: 'SYMPTOM' }
+  | { mode: 'PHOTO'; fileId?: number; selectedProductId?: number }
+  // 두 ID를 생략하면 서버가 같은 방의 마지막 병용 판정을 사용한다.
+  | { mode: 'INTERACTION'; productIds?: [number, number] }
 
 export async function sendConsultationMessage(
   conversationId: string,

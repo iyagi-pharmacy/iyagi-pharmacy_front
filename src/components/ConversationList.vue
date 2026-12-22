@@ -32,7 +32,8 @@ watch(() => props.currentRoom, room => {
 }, { immediate: true })
 
 function label(item: ConversationSummary) {
-  const mode = item.mode === 'SYMPTOM' ? '증상 상담' : '사진으로 약 식별'
+  const mode = item.mode === 'INTERACTION' ? '병용 확인'
+    : item.mode === 'SYMPTOM' ? '증상 상담' : '사진으로 약 식별'
   return titles.value.get(item.conversationId) || item.title || `${mode} #${item.conversationId}`
 }
 
