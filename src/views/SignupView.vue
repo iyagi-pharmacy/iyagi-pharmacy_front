@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, toRef } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import BrandLogo from '../components/BrandLogo.vue'
 import FilePicker from '../components/FilePicker.vue'
-import { getDistricts, getProvinces, type RegionOption } from '../lib/regions'
+import { getNicknameAvailability } from '../lib/nicknameAvailability'
+import { useRegionSelection } from '../lib/useRegionSelection'
 
 type Gender = 'MALE' | 'FEMALE' | 'OTHER'
 type ErrorResponse = { code?: string; message?: string; success?: boolean; data?: { emailVerificationToken?: string; expiresInSeconds?: number; resendAfterSeconds?: number } }
@@ -12,7 +13,6 @@ const SIGNUP_URL = '/api/auth/signup'
 const LOGIN_ID_AVAILABILITY_URL = '/api/auth/login-id-availability'
 const EMAIL_VERIFICATIONS_URL = '/api/auth/email-verifications'
 const EMAIL_VERIFICATION_CONFIRM_URL = '/api/auth/email-verifications/confirm'
-const NICKNAME_AVAILABILITY_URL = '/api/auth/nickname-availability'
 const MAX_PROFILE_IMAGE_SIZE = 5 * 1024 * 1024
 const CONSENT_DOCUMENT_VERSION = '1.0'
 const route = useRoute()
@@ -54,14 +54,7 @@ const nicknameMessage = ref('')
 const nicknameAvailable = ref(false)
 const profilePreviewUrl = ref('')
 const profilePicker = ref<{ restore: (file: File | null) => void } | null>(null)
-const provinces = ref<RegionOption[]>([])
-const districts = ref<RegionOption[]>([])
-const selectedProvinceCode = ref('')
-const isLoadingProvinces = ref(false)
-const isLoadingDistricts = ref(false)
-const provinceError = ref('')
-const districtError = ref('')
-let districtRequestGeneration = 0
+const { provinces, districts, selectedProvinceCode, isLoadingProvinces, isLoadingDistricts, provinceError, districtError, loadProvinces, onProvinceChange } = useRegionSelection(toRef(form, 'regionCode'))
 
 const passwordValid = computed(() => /^(?=.*[a-z])(?=.*[A-Z])(?=.*[^A-Za-z0-9\s]).{8,}$/.test(form.password))
 const passwordConfirmed = computed(() => Boolean(form.passwordConfirm) && form.password === form.passwordConfirm)
@@ -111,44 +104,6 @@ const currentStepValid = computed(() => {
   if (step.value === 3) return form.terms && form.privacy
   return false
 })
-
-// 시·도 목록은 화면 진입 시 조회하고 실패하면 사용자가 같은 단계에서 다시 요청할 수 있게 한다.
-const loadProvinces = async () => {
-  isLoadingProvinces.value = true
-  provinceError.value = ''
-  try {
-    provinces.value = await getProvinces()
-  } catch (requestError) {
-    provinces.value = []
-    provinceError.value = requestError instanceof Error ? requestError.message : '시·도 목록을 불러오지 못했어요.'
-  } finally { isLoadingProvinces.value = false }
-}
-
-// 시·도가 바뀌면 이전 시·군·구 코드를 폐기하고 선택한 상위 코드의 목록만 조회한다.
-const onProvinceChange = async () => {
-  const requestGeneration = ++districtRequestGeneration
-  const provinceCode = selectedProvinceCode.value
-  form.regionCode = ''
-  districts.value = []
-  districtError.value = ''
-  if (!provinceCode) {
-    isLoadingDistricts.value = false
-    return
-  }
-  isLoadingDistricts.value = true
-  try {
-    const requestedDistricts = await getDistricts(provinceCode)
-    // 늦게 도착한 이전 시·도의 응답은 현재 선택의 목록을 덮어쓰지 않는다.
-    if (requestGeneration !== districtRequestGeneration || selectedProvinceCode.value !== provinceCode) return
-    districts.value = requestedDistricts
-    if (requestedDistricts.length === 0) districtError.value = '선택한 시·도에 등록된 시·군·구가 없어요.'
-  } catch (requestError) {
-    if (requestGeneration !== districtRequestGeneration || selectedProvinceCode.value !== provinceCode) return
-    districtError.value = requestError instanceof Error ? requestError.message : '시·군·구 목록을 불러오지 못했어요.'
-  } finally {
-    if (requestGeneration === districtRequestGeneration && selectedProvinceCode.value === provinceCode) isLoadingDistricts.value = false
-  }
-}
 
 // 아이디가 변경되면 이전 중복 확인 결과를 무효화한다.
 const onLoginIdInput = () => {
@@ -258,13 +213,12 @@ const checkNickname = async () => {
   nicknameAvailable.value = false
   nicknameMessage.value = ''
   try {
-    const response = await fetch(`${NICKNAME_AVAILABILITY_URL}?nickname=${encodeURIComponent(nickname)}`)
-    const body = (await response.json()) as { success?: boolean; data?: { available?: boolean }; message?: string }
-    if (response.ok && body.success === true) {
+    const result = await getNicknameAvailability(nickname)
+    if (result.success) {
       nicknameChecked.value = nickname
-      nicknameAvailable.value = body.data?.available === true
-      nicknameMessage.value = body.message || (nicknameAvailable.value ? '사용 가능한 닉네임입니다.' : '이미 사용 중인 닉네임입니다.')
-    } else nicknameMessage.value = body.message || '닉네임 중복 확인에 실패했어요.'
+      nicknameAvailable.value = result.available
+      nicknameMessage.value = result.message || (nicknameAvailable.value ? '사용 가능한 닉네임입니다.' : '이미 사용 중인 닉네임입니다.')
+    } else nicknameMessage.value = result.message || '닉네임 중복 확인에 실패했어요.'
   } catch { nicknameMessage.value = '닉네임 중복 확인 서버에 연결할 수 없어요.' }
   finally { isCheckingNickname.value = false }
 }

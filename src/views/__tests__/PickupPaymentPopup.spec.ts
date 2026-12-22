@@ -75,6 +75,7 @@ async function mountPickup() {
     id: 1,
     loginId: 'consumer',
     email: 'consumer@example.com',
+    phoneNumber: '01012345678',
     profileImageUrl: null,
     nickname: '소비자',
     birthDate: null,
