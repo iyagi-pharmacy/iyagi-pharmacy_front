@@ -906,6 +906,15 @@ it('제목 더블클릭은 이동 없이 편집하고 바깥 클릭은 저장하
   }
 })
 
+function stubDrugDialog(dialog: HTMLDialogElement) {
+  // jsdom에서 지원하지 않는 네이티브 대화상자 동작만 대체한다.
+  dialog.showModal = () => { dialog.open = true }
+  dialog.close = () => {
+    dialog.open = false
+    dialog.dispatchEvent(new Event('close'))
+  }
+}
+
 it('병용 상담에서 품목 ID로 중복을 막고 두 약을 교체하거나 삭제한다', async () => {
   const drugs = [11, 22, 33].map((productId) => ({
     productId,
@@ -917,13 +926,7 @@ it('병용 상담에서 품목 ID로 중복을 막고 두 약을 교체하거나
   const fetchMock = vi.fn(async () => Response.json({ data: { items: drugs, hasNext: false } }))
   vi.stubGlobal('fetch', fetchMock)
   const { view } = await openConsult('/consult?mode=interaction')
-  // jsdom에서 지원하지 않는 네이티브 대화상자 동작만 대체한다.
-  const dialog = view.get('dialog').element as HTMLDialogElement
-  dialog.showModal = () => { dialog.open = true }
-  dialog.close = () => {
-    dialog.open = false
-    dialog.dispatchEvent(new Event('close'))
-  }
+  stubDrugDialog(view.get('dialog').element as HTMLDialogElement)
   async function search(label: string) {
     await view.get(`[aria-label="${label}"]`).trigger('click')
     await view.get('dialog input').setValue('같은이름')
@@ -1100,5 +1103,113 @@ it.each([true, false])('저장된 DUR 카드 복원 시 품목 상세 조회 성
     expect(view.get('.send').attributes('disabled')).toBeDefined()
     expect(view.findAll('.picker .info')).toHaveLength(0)
   }
+  view.unmount()
+})
+
+it('교체 검색이 실패해도 원래 품목과 질문을 유지하고 같은 검색어로 재시도한다', async () => {
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValueOnce(Response.json({
+      data: { items: [{ productId: 33, name: '교체정' }], hasNext: false },
+    }))
+  vi.stubGlobal('fetch', fetchMock)
+  const { view } = await openConsult('/consult?mode=interaction')
+  stubDrugDialog(view.get('dialog').element as HTMLDialogElement)
+  view.getComponent({ name: 'InteractionDrugPicker' }).vm.$emit('update:modelValue', [
+    { productId: 11, name: '기존정' }, { productId: 22, name: '유지정' },
+  ])
+  await view.get('#consult-message').setValue('병용 질문')
+  await view.get('[aria-label="1번 약 교체"]').trigger('click')
+  await view.get('dialog input').setValue('교체')
+  await view.get('dialog form').trigger('submit')
+  await flushPromises()
+  expect(view.get('dialog [role="status"]').text()).toContain('검색하지 못했어요')
+  expect(view.get('.picker .info').text()).toContain('기존정')
+  await view.get('dialog form').trigger('submit')
+  await flushPromises()
+  expect(fetchMock.mock.calls[1]?.[0]).toBe(fetchMock.mock.calls[0]?.[0])
+  await view.get('dialog .result').trigger('click')
+  expect(view.findAll('.picker .info').map(row => row.text())).toEqual(['교체정', '유지정'])
+  expect(view.get<HTMLInputElement>('#consult-message').element.value).toBe('병용 질문')
+  view.unmount()
+})
+
+it('잘못된 병용 조합과 알 수 없는 판정은 저장 이력과 실시간 결과 모두에서 제외한다', async () => {
+  const invalid = [
+    { ...durCard('RULE_MATCHED'), productIds: [11, 11] },
+    { ...durCard('RULE_MATCHED'), productIds: [11] },
+    durCard('UNKNOWN'),
+  ]
+  const fetchMock = vi.fn(async () => Response.json({
+    conversationId: 55, mode: 'INTERACTION',
+    messages: [
+      { role: 'USER', messageId: 1, jobId: 1, text: '질문' },
+      { role: 'ASSISTANT', messageId: 2, jobId: 1, text: '저장된 답변' },
+    ],
+    results: invalid.map(card => ({ ...card, messageId: 2 })),
+  }))
+  vi.stubGlobal('fetch', fetchMock)
+  const { view } = await openConsult('/consult?conversationId=55')
+  expect(view.text()).toContain('저장된 답변')
+  expect(fetchMock).toHaveBeenCalledTimes(1)
+  expect(view.text()).not.toContain('조회 근거')
+  const stream = TestEventSource.connections[0]!
+  emitReply(stream, 'result', 1, { cards: [...invalid, durCard('UNDETERMINED')] })
+  await flushPromises()
+  expect(view.findAll('.dur-card')).toHaveLength(1)
+  expect(view.get('.dur-card').text()).toContain('병용 판정 불가')
+  expect(view.find('.result-card').exists()).toBe(false)
+  view.unmount()
+})
+
+it('마지막 병용 요청이 실패하면 이전 판정은 표시하되 해당 조합을 자동 선택하지 않는다', async () => {
+  const fetchMock = vi.fn(async () => Response.json({
+    conversationId: 55, mode: 'INTERACTION',
+    messages: [
+      { role: 'USER', messageId: 1, jobId: 1, text: '첫 조합' },
+      { role: 'ASSISTANT', messageId: 2, jobId: 1, text: '첫 답변' },
+      { role: 'USER', messageId: 3, jobId: 3, text: '새 조합', replyErrorCode: 'AI_JOB_FAILED' },
+    ],
+    results: [{ ...durCard('NO_RULE_FOUND'), messageId: 2 }],
+  }))
+  vi.stubGlobal('fetch', fetchMock)
+  const { view } = await openConsult('/consult?conversationId=55')
+  expect(view.get('.dur-card').text()).toContain('조회 범위 내 병용금기 규칙 없음')
+  expect(view.get('.message [role="alert"]').text()).toContain('처리하지 못했습니다')
+  expect(view.findAll('.picker .info')).toHaveLength(0)
+  await view.get('#consult-message').setValue('다시 확인')
+  await view.get('.chat-input').trigger('submit')
+  await flushPromises()
+  expect(view.get('.send').attributes('disabled')).toBeDefined()
+  expect(fetchMock).toHaveBeenCalledTimes(1)
+  view.unmount()
+})
+
+it('다른 상담으로 이동하면 늦게 도착한 이전 방의 품목 정보를 복원하지 않는다', async () => {
+  let finish!: (response: Response) => void
+  const pending = new Promise<Response>(resolve => { finish = resolve })
+  const signals: AbortSignal[] = []
+  vi.stubGlobal('fetch', vi.fn(async (url: string, options: RequestInit) => {
+    if (url === '/api/v1/ai/conversations/55') return Response.json({
+      conversationId: 55, mode: 'INTERACTION',
+      messages: [
+        { role: 'USER', messageId: 1, jobId: 1, text: '이전 질문' },
+        { role: 'ASSISTANT', messageId: 2, jobId: 1, text: '이전 답변' },
+      ],
+      results: [{ ...durCard('RULE_MATCHED'), messageId: 2 }],
+    })
+    signals.push(options.signal as AbortSignal)
+    if (url === '/api/v1/drugs/22') return pending
+    return Response.json({ data: { productId: 11, name: '이전 품목' } })
+  }))
+  const { view, router } = await openConsult('/consult?conversationId=55')
+  expect(signals).toHaveLength(2)
+  await router.push('/consult?mode=interaction')
+  finish(Response.json({ data: { productId: 22, name: '늦은 품목' } }))
+  await flushPromises()
+  expect(signals.every(signal => signal.aborted)).toBe(true)
+  expect(view.find('.dur-card').exists()).toBe(false)
+  expect(view.findAll('.picker .info')).toHaveLength(0)
+  expect(view.text()).not.toContain('늦은 품목')
   view.unmount()
 })
