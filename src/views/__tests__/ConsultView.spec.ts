@@ -905,3 +905,51 @@ it('제목 더블클릭은 이동 없이 편집하고 바깥 클릭은 저장하
     view.unmount()
   }
 })
+
+it('병용 상담에서 품목 ID로 중복을 막고 두 약을 교체하거나 삭제한다', async () => {
+  const drugs = [11, 22, 33].map((productId) => ({
+    productId,
+    name: '같은이름정',
+    manufacturer: '제조사' + productId,
+    dosageForm: '정제',
+    strength: '10mg',
+  }))
+  const fetchMock = vi.fn(async () => Response.json({ data: { items: drugs, hasNext: false } }))
+  vi.stubGlobal('fetch', fetchMock)
+  const { view } = await openConsult('/consult?mode=interaction')
+  // jsdom에서 지원하지 않는 네이티브 대화상자 동작만 대체한다.
+  const dialog = view.get('dialog').element as HTMLDialogElement
+  dialog.showModal = () => { dialog.open = true }
+  dialog.close = () => {
+    dialog.open = false
+    dialog.dispatchEvent(new Event('close'))
+  }
+  async function search(label: string) {
+    await view.get(`[aria-label="${label}"]`).trigger('click')
+    await view.get('dialog input').setValue('같은이름')
+    await view.get('dialog form').trigger('submit')
+    await flushPromises()
+    return view.findAll('dialog .result')
+  }
+
+  await view.get('#consult-message').setValue('함께 먹어도 될까요?')
+  const first = await search('1번 약 검색')
+  expect(fetchMock).toHaveBeenCalledWith(
+    '/api/v1/drugs?query=' + encodeURIComponent('같은이름') + '&page=0',
+    expect.anything(),
+  )
+  await first[0]!.trigger('click')
+  expect(view.get('.send').attributes('disabled')).toBeDefined()
+  const second = await search('2번 약 검색')
+  expect(second[0]!.attributes('disabled')).toBeDefined()
+  await second[1]!.trigger('click')
+  expect(view.get('.send').attributes('disabled')).toBeUndefined()
+  const replacement = await search('1번 약 교체')
+  expect(replacement[1]!.attributes('disabled')).toBeDefined()
+  await replacement[2]!.trigger('click')
+  expect(view.get('.picker .info').text()).toContain('제조사33')
+  await view.get('[aria-label="2번 약 삭제"]').trigger('click')
+  expect(view.findAll('.picker .info')).toHaveLength(1)
+  expect(view.get('.send').attributes('disabled')).toBeDefined()
+  expect(fetchMock).toHaveBeenCalledTimes(3)
+})

@@ -15,6 +15,7 @@ import {
   type ReplyCard,
 } from '../lib/consultationStream'
 import { formatConsultationText } from '../lib/consultationText'
+import InteractionDrugPicker, { type DrugPair } from '../components/InteractionDrugPicker.vue'
 import FilePicker from '../components/FilePicker.vue'
 import { conversations, type ConsultationMessage, type ConsultationType } from '../data/mockData'
 import ConversationList from '../components/ConversationList.vue'
@@ -25,11 +26,13 @@ const greeting = (type: ConsultationType): ConsultationMessage => ({
   from: 'ai',
   text:
     type === 'interaction'
-      ? '함께 복용하려는 두 의약품의 정확한 제품명을 알려주세요.'
+      ? '함께 복용하려는 두 약을 검색하고 제조사와 함량을 확인해 선택해 주세요.'
       : type === 'photo'
         ? '약 사진을 올려주세요. 낱알, 포장 또는 처방전 사진을 사용할 수 있어요.'
         : '안녕하세요. 어떤 증상이 가장 불편한가요? 증상이 시작된 시점도 함께 알려주세요.',
 })
+const interactionPair = ref<DrugPair>([null, null])
+const needsPair = computed(() => mode.value === 'interaction' && interactionPair.value.includes(null))
 const conversationMode = ref<ConsultationType>('symptom')
 const currentId = ref('')
 type ChatMessage = ConsultationMessage & {
@@ -321,6 +324,8 @@ watch(
 
     onPhoto(null)
     lastPhoto.value = undefined
+    // 다른 상담에 이전에 선택한 두 품목이 따라가지 않도록 한다.
+    interactionPair.value = [null, null]
 
     // 서버 방만 상세 API로 조회한다. demo-로 시작하는 방은 기존 예시 로직이 처리한다.
     if (typeof id === 'string' && !id.startsWith('demo-')) {
@@ -431,7 +436,7 @@ const openPhotoPicker = async () => {
 }
 
 const send = async (chosenProductId?: number) => {
-  if (roomUnavailable.value || creating.value || answering.value || !hasSelectedType.value) return
+  if (needsPair.value || roomUnavailable.value || creating.value || answering.value || !hasSelectedType.value) return
 
   const text = chosenProductId ? '' : input.value.trim()
   const photo = selectedPhoto.value
@@ -533,7 +538,7 @@ const send = async (chosenProductId?: number) => {
   input.value = ''
   messages.value.push({
     from: 'ai',
-    text: '입력한 품목을 기준으로 DUR 정보를 확인했어요. 성분 중복과 병용 주의 여부를 약사와 다시 확인해 주세요.',
+    text: '예시 대화입니다. 아직 선택한 두 약의 DUR 판정은 제공되지 않아요.',
   })
   persistDemo()
 }
@@ -716,6 +721,7 @@ async function retryPhoto(jobId?: number) {
               </dl>
             </div>
           </article>
+          <InteractionDrugPicker v-if="mode === 'interaction'" v-model="interactionPair" />
         </div>
       </div>
       <form v-if="hasSelectedType" class="chat-input" @submit.prevent="send()">
@@ -733,12 +739,12 @@ async function retryPhoto(jobId?: number) {
           :readonly="creating || roomUnavailable"
           :placeholder="
             mode === 'interaction'
-              ? '두 의약품 이름을 입력하세요'
+              ? '병용에 관한 질문을 입력하세요'
               : mode === 'photo'
                 ? (hasAcceptedPhoto ? '후속 질문을 입력하거나 사진을 추가하세요' : '첫 질문에는 사진을 첨부해 주세요')
                 : '증상이나 약 이름을 입력하세요'
           "
-        /><button class="send" type="submit" :disabled="creating || answering || roomUnavailable || (mode === 'photo' ? !canSendPhotoMessage : !input.trim())">
+        /><button class="send" type="submit" :disabled="needsPair || creating || answering || roomUnavailable || (mode === 'photo' ? !canSendPhotoMessage : !input.trim())">
           전송
         </button>
       </form>
