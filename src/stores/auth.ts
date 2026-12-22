@@ -10,6 +10,8 @@ export interface AuthUser {
   id: number
   loginId: string
   fullName?: string
+  email: string
+  profileImageUrl: string | null
   nickname: string
   birthDate: string | null
   age: number | null

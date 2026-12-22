@@ -74,6 +74,8 @@ async function mountPickup() {
   auth.user = {
     id: 1,
     loginId: 'consumer',
+    email: 'consumer@example.com',
+    profileImageUrl: null,
     nickname: '소비자',
     birthDate: null,
     age: null,
