@@ -1213,3 +1213,48 @@ it('다른 상담으로 이동하면 늦게 도착한 이전 방의 품목 정�
   expect(view.text()).not.toContain('늦은 품목')
   view.unmount()
 })
+
+it.each([
+  { latest: [22, 33], expected: [11, 22] },
+  { latest: [11, 22], expected: undefined },
+])('다른 탭의 최신 판정 $latest 과 현재 선택이 다를 때만 두 ID를 다시 전송한다', async ({ latest, expected }) => {
+  const room = '/api/v1/ai/conversations/55'
+  const messages = [
+    { role: 'USER', messageId: 1, jobId: 1, text: '첫 질문' },
+    { role: 'ASSISTANT', messageId: 2, jobId: 1, text: '첫 답변' },
+  ]
+  const results = [{ ...durCard('RULE_MATCHED'), messageId: 2 }]
+  const sent: unknown[] = []
+  vi.stubGlobal('fetch', vi.fn(async (url: string, options: RequestInit) => {
+    if (url === room) return Response.json({ conversationId: 55, mode: 'INTERACTION', messages, results })
+    if (url.startsWith('/api/v1/drugs/')) {
+      const productId = Number(url.split('/').pop())
+      return Response.json({ data: { productId, name: '제품' + productId } })
+    }
+    if (url === '/api/auth/csrf') return csrfResponse()
+    if (url === room + '/messages') {
+      sent.push(JSON.parse(String(options.body)))
+      return acceptedMessageResponse(5, '근거는?')
+    }
+    throw new Error(url)
+  }))
+  const { view } = await openConsult('/consult?conversationId=55')
+  // 다른 탭에서 같은 방에 새 판정을 저장한 뒤 이 탭의 SSE 완료 이벤트로 이력을 갱신한다.
+  messages.push(
+    { role: 'USER', messageId: 3, jobId: 3, text: '다른 탭 질문' },
+    { role: 'ASSISTANT', messageId: 4, jobId: 3, text: '다른 탭 답변' },
+  )
+  results.push({ ...durCard('NO_RULE_FOUND'), messageId: 4, productIds: latest })
+  emitReply(TestEventSource.connections[0]!, 'done', 3)
+  await flushPromises()
+  expect(view.text()).toContain('다른 탭 답변')
+  expect(view.findAll('.picker .info').map(row => row.text())).toEqual(['제품11', '제품22'])
+  await view.get('#consult-message').setValue('근거는?')
+  await view.get('.chat-input').trigger('submit')
+  await flushPromises()
+  expect(sent).toStrictEqual([{
+    mode: 'INTERACTION', text: '근거는?', clientMessageId: expect.any(String),
+    ...(expected ? { productIds: expected } : {}),
+  }])
+  view.unmount()
+})

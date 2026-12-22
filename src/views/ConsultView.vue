@@ -52,8 +52,8 @@ const pairIds = computed<[number, number] | undefined>(() => {
   if (!ids.every(id => Number.isSafeInteger(id) && id > 0)) return
   return a.productId < b.productId ? [a.productId, b.productId] : [b.productId, a.productId]
 })
-let lastInteraction: { pair: string; jobId: number } | undefined
-let interactionSubmission: { pair: string; text: string; clientMessageId: string } | undefined
+let acceptedInteraction: { pair: string; jobId: number } | undefined
+let interactionSubmission: { pair: string; text: string; followUp: boolean; clientMessageId: string } | undefined
 const conversationMode = ref<ConsultationType>('symptom')
 const currentId = ref('')
 type ChatMessage = ConsultationMessage & {
@@ -112,6 +112,19 @@ const displayedMessages = computed(() => {
   }
   return rows
 })
+// 다른 탭의 판정도 이력에 병합되므로 답변 완료 순서가 아닌 최신 질문의 작업을 기준으로 삼는다.
+function latestInteractionPair() {
+  const question = [...messages.value].reverse().find(row => row.from === 'user')
+  const jobId = question?.jobId ?? question?.messageId
+  if (!jobId || question?.replyErrorCode) return
+  const reply = displayedMessages.value.find(row => row.from === 'ai' && row.jobId === jobId)
+  if (reply?.status !== 'done') return
+  const card = reply.cards?.find(isInteractionCard)
+  if (card) return [...card.productIds].sort((a, b) => a - b).join(',')
+  // 카드가 없는 답변은 이 탭에서 접수한 동일 작업의 조합만 신뢰한다.
+  return acceptedInteraction?.jobId === jobId ? acceptedInteraction.pair : undefined
+}
+
 const answering = computed(() => displayedMessages.value.some((row) => row.status === 'streaming'))
 const input = ref(typeof route.query.q === 'string' ? route.query.q : '')
 const selectedPhoto = ref<File | null>(null)
@@ -262,7 +275,6 @@ async function restoreInteraction(signal: AbortSignal) {
     }))
     if (signal.aborted || interactionPair.value !== originalPair || !first || !second) return
     interactionPair.value = [first, second]
-    lastInteraction = { pair: ids.join(','), jobId }
   } catch {
     if (!signal.aborted && interactionPair.value === originalPair) {
       restoreNotice.value = '품목 정보를 불러오지 못했어요. 두 약을 다시 선택해 주세요.'
@@ -383,7 +395,7 @@ watch(
     drugNames.value.clear()
     interactionPair.value = [null, null]
     interactionSubmission = undefined
-    lastInteraction = undefined
+    acceptedInteraction = undefined
 
     // 서버 방만 상세 API로 조회한다. demo-로 시작하는 방은 기존 예시 로직이 처리한다.
     if (typeof id === 'string' && !id.startsWith('demo-')) {
@@ -537,15 +549,13 @@ const send = async (chosenProductId?: number) => {
     }
     // 완료된 동일 조합만 후속 질문으로 보낸다. 판정 실패나 품목 변경 시 두 ID를 다시 보낸다.
     const pair = ids?.join(',')
-    const followUp = lastInteraction && lastInteraction.pair === pair &&
-      displayedMessages.value.some(row => row.from === 'ai' &&
-        row.jobId === lastInteraction?.jobId && row.status === 'done')
+    const followUp = !!pair && pair === latestInteractionPair()
     if (pair) {
-      // 응답이 유실되면 서버가 이미 접수했을 수 있어 같은 요청에 같은 키를 사용한다.
-      if (interactionSubmission?.pair !== pair || interactionSubmission.text !== text) {
-        interactionSubmission = { pair, text, clientMessageId: crypto.randomUUID() }
+      // 이력 갱신으로 ID 포함 여부가 달라지면 재시도 요청의 본문도 달라진다.
+      if (interactionSubmission?.pair !== pair || interactionSubmission.text !== text ||
+          interactionSubmission.followUp !== followUp) {
+        interactionSubmission = { pair, text, followUp, clientMessageId: crypto.randomUUID() }
       }
-      if (!followUp) lastInteraction = undefined
     }
     const result = await sendConsultationMessage(
       id,
@@ -559,7 +569,7 @@ const send = async (chosenProductId?: number) => {
 
     // 서버가 접수한 질문을 표시한 뒤에만 입력창을 비운다.
     if (pair) {
-      if (!followUp) lastInteraction = { pair, jobId: result.jobId }
+      acceptedInteraction = { pair, jobId: result.jobId }
       interactionSubmission = undefined
     }
     const accepted = result.message
