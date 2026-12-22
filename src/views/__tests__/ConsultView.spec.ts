@@ -336,6 +336,8 @@ it('두 질문의 조각과 카드를 해당 답변에 표시하고 재진입하
     history.push(['USER', question, jobId], ['ASSISTANT', answer, jobId])
     emitReply(stream, 'done', jobId)
     await flushPromises()
+    expect(view.get('.send').attributes('disabled')).toBeDefined()
+    await view.get('#consult-message').setValue('후속 질문')
     expect(view.get('.send').attributes('disabled')).toBeUndefined()
     expect(view.findAll('.message p').map((row) => row.text())).toEqual(
       history.map(([, text]) => text),
@@ -362,6 +364,8 @@ it('작업 오류는 해당 답변에 표시하고 연결이 끊기면 상세를
   emitReply(stream, 'error', 1, { code: 'AI_JOB_FAILED', message: '요청을 처리하지 못했습니다.' })
   await flushPromises()
   expect(view.get('.message.ai [role="alert"]').text()).toBe('요청을 처리하지 못했습니다.')
+  expect(view.get('.send').attributes('disabled')).toBeDefined()
+  await view.get('#consult-message').setValue('후속 질문')
   expect(view.get('.send').attributes('disabled')).toBeUndefined()
   stream.dispatchEvent(new Event('error'))
   await flushPromises()
@@ -427,6 +431,8 @@ it('방 전환과 뒤로 가기에서 목록·입력창을 유지하고 늦은 �
   expect(view.get('.conversation-row[aria-current="page"]').text()).toContain('#12')
   expect(view.get('.message').text()).toBe('A방 질문')
   expect(view.get('#consult-message').element).toBe(input)
+  expect(view.get('.send').attributes('disabled')).toBeDefined()
+  await view.get('#consult-message').setValue('후속 질문')
   expect(view.get('.send').attributes('disabled')).toBeUndefined()
   expect(
     fetchMock.mock.calls.map(([url]) => new URL(url, window.location.origin).pathname),
@@ -490,6 +496,8 @@ it('세 번째 질문의 완료 이벤트를 놓쳐도 저장된 답변을 복�
     await vi.advanceTimersByTimeAsync(5000)
     await flushPromises()
     expect(view.text()).toContain('셋째 답변')
+    expect(view.get('.send').attributes('disabled')).toBeDefined()
+    await view.get('#consult-message').setValue('후속 질문')
     expect(view.get('.send').attributes('disabled')).toBeUndefined()
     const count = fetchMock.mock.calls.length
     await vi.advanceTimersByTimeAsync(10000)
@@ -507,6 +515,8 @@ it('실패 이벤트를 받지 못해도 방을 다시 열면 저장된 실패 �
   })))
   const { view } = await openConsult('/consult?conversationId=12')
   expect(view.get('.message.ai [role="alert"]').text()).toBe('요청을 처리하지 못했습니다.')
+  expect(view.get('.send').attributes('disabled')).toBeDefined()
+  await view.get('#consult-message').setValue('후속 질문')
   expect(view.get('.send').attributes('disabled')).toBeUndefined()
   view.unmount()
 })

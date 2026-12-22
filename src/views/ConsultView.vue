@@ -666,7 +666,7 @@ const send = async () => {
                 ? (hasAcceptedPhoto ? '후속 질문을 입력하거나 사진을 추가하세요' : '첫 질문에는 사진을 첨부해 주세요')
                 : '증상이나 약 이름을 입력하세요'
           "
-        /><button class="send" type="submit" :disabled="creating || answering || roomUnavailable || (mode === 'photo' && !canSendPhotoMessage)">
+        /><button class="send" type="submit" :disabled="creating || answering || roomUnavailable || (mode === 'photo' ? !canSendPhotoMessage : !input.trim())">
           전송
         </button>
       </form>
@@ -877,6 +877,13 @@ const send = async () => {
   border-color: var(--brand);
   background: var(--brand);
   color: white;
+}
+/* 입력 조건과 전송 대기 상태를 버튼의 실제 disabled 속성으로 표시한다. */
+.chat-input .send:disabled {
+  border-color: var(--disabled);
+  background: var(--disabled);
+  color: var(--muted);
+  cursor: not-allowed;
 }
 .detail-error {
   /* .messages는 세로 flex 영역이므로 남는 공간 안에서 가운데 정렬한다. */
