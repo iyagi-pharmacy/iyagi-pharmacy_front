@@ -1,6 +1,7 @@
 // SSE 1개는 상담방 전체를 구독한다. 이벤트의 jobId는 그 방 안에서만 고유하다.
 export interface ReplyCard {
   productId?: number | null
+  matchedClues?: { field: string; value: string }[] | null
   title: string
   description: string
   sourceName?: string | null
@@ -26,6 +27,9 @@ function isCard(value: unknown): value is ReplyCard {
     'title' in value &&
     typeof value.title === 'string' &&
     (!('productId' in value) || value.productId === null || typeof value.productId === 'number') &&
+    (!('matchedClues' in value) || value.matchedClues == null ||
+      (Array.isArray(value.matchedClues) && value.matchedClues.every(clue =>
+        clue && typeof clue.field === 'string' && typeof clue.value === 'string'))) &&
     'description' in value &&
     typeof value.description === 'string' &&
     (!('sourceName' in value) ||

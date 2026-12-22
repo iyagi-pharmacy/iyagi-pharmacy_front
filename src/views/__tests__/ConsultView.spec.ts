@@ -629,7 +629,7 @@ it.each([['pill.JPG', 'image/jpeg'], ['pill.webp', 'image/webp']])('%s 사진 �
     if (path === '/api/v1/ai/conversations/12/messages') {
       messages.push(JSON.parse(String(options.body)))
       if (messages.length === 1) throw new TypeError('connection lost')
-      return acceptedMessageResponse(1, '사진 속 의약품 후보를 찾아주세요.')
+      return acceptedMessageResponse(messages.length - 1, '사진 속 의약품 후보를 찾아주세요.')
     }
     return historyResponse(12, [])
   })
@@ -657,13 +657,25 @@ it.each([['pill.JPG', 'image/jpeg'], ['pill.webp', 'image/webp']])('%s 사진 �
   expect(messages[0]).toEqual({ mode: 'PHOTO', fileId: 25, text: '', clientMessageId: expect.any(String) })
   expect(messages[1]).toEqual(messages[0])
   expect(view.find('.photo-preview').exists()).toBe(false)
-  emitReply(TestEventSource.connections[0]!, 'done', 1)
+  const stream = TestEventSource.connections[0]!
+  expect(view.text()).toContain('사진 분석 중')
+  emitReply(stream, 'error', 1, { message: '사진 분석 실패' })
   await flushPromises()
+  expect(view.get('.message.ai [role="alert"]').text()).toBe('사진 분석 실패')
+  await view.get('.message.ai button').trigger('click')
+  await flushPromises()
+  expect(messages[2]).toMatchObject({ mode: 'PHOTO', fileId: 25 })
+  expect(messages[2]?.clientMessageId).not.toBe(messages[1]?.clientMessageId)
+  emitReply(stream, 'result', 2, { cards: [] })
+  emitReply(stream, 'done', 2)
+  await flushPromises()
+  expect(view.text()).toContain('식별 후보가 없어요')
+  expect(view.get('.message.ai button').text()).toBe('사진 다시 첨부')
   await view.get('#consult-message').setValue('어느 면을 찍을까요?')
   expect(view.get('.send').attributes('disabled')).toBeUndefined()
   await view.get('form').trigger('submit')
   await flushPromises()
-  expect(messages[2]).toEqual({ mode: 'PHOTO', text: '어느 면을 찍을까요?', clientMessageId: expect.any(String) })
+  expect(messages[3]).toEqual({ mode: 'PHOTO', text: '어느 면을 찍을까요?', clientMessageId: expect.any(String) })
   expect(requests.filter(path => path.includes('/files/'))).toHaveLength(3)
   view.unmount()
 })
@@ -704,20 +716,25 @@ it('최근 사진의 후보를 선택하고 작성 중인 질문과 재진입 �
           { role: 'ASSISTANT', messageId: 4, jobId: 3, text: '공식 설명' },
         ] : []),
       ],
-      results: [{ messageId: 2, productId: 22, title: '품목22', description: '노랑' }],
+      results: [
+        { messageId: 2, productId: 11, title: '품목11', description: '흰색' },
+        { messageId: 2, productId: 22, title: '품목22', description: '노랑', matchedClues: [{ field: 'COLOR', value: '노랑' }] },
+      ],
     })
   }))
   const path = '/consult?conversationId=12'
   const { view } = await openConsult(path)
   await view.get('#consult-message').setValue('이 약의 주의사항은?')
-  await view.get('.choose-drug').trigger('click')
+  expect(view.get('.result-card dl').text()).toContain('색상노랑')
+  expect(view.findAll('.choose-drug')).toHaveLength(2)
+  await view.findAll('.choose-drug')[1]!.trigger('click')
   await flushPromises()
   expect(requests).toEqual([{ mode: 'PHOTO', selectedProductId: 22, text: '', clientMessageId: expect.any(String) }])
   expect(view.get('.selected-drug').text()).toContain('품목22')
   expect((view.get('#consult-message').element as HTMLInputElement).value).toBe('이 약의 주의사항은?')
   view.unmount()
   const restored = await openConsult(path)
-  expect(restored.view.get('.choose-drug').attributes('aria-pressed')).toBe('true')
+  expect(restored.view.findAll('.choose-drug')[1]!.attributes('aria-pressed')).toBe('true')
   restored.view.unmount()
 })
 

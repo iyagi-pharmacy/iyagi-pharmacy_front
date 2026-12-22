@@ -100,6 +100,7 @@ interface ConversationDetail extends ConversationSummary {
     attachments: { fileName: string }[]
   }[]
   results: {
+    matchedClues?: { field: string; value: string }[] | null
     productId?: number | null
     messageId: number
     title: string

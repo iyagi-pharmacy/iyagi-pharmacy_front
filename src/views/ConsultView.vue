@@ -71,7 +71,7 @@ const displayedMessages = computed(() => {
     const job = jobs.value.get(jobId)
     const saved = savedReplies.get(jobId)
     if (saved) {
-      rows.push({ ...saved, cards: saved.cards?.length ? saved.cards : job?.cards })
+      rows.push({ ...saved, hasPhoto: message.hasPhoto, status: 'done', cards: saved.cards?.length ? saved.cards : job?.cards })
     } else if (message.replyErrorCode === 'AI_JOB_FAILED') {
       // 스트림이 끊긴 동안 실패한 작업도 저장된 질문 상태로 복원한다.
       rows.push({
@@ -79,10 +79,11 @@ const displayedMessages = computed(() => {
         jobId,
         text: '',
         status: 'error',
+        hasPhoto: message.hasPhoto,
         error: '요청을 처리하지 못했습니다.',
       })
     } else if (job) {
-      rows.push({ from: 'ai', ...job })
+      rows.push({ from: 'ai', ...job, hasPhoto: message.hasPhoto })
     }
   }
   return rows
@@ -101,6 +102,11 @@ const photoTypes: Record<string, string> = {
 }
 
 // 완료된 업로드와 전송 키를 보관해 접수 응답이 끊겨도 같은 사진을 중복 접수하지 않는다.
+const clueLabels: Record<string, string> = {
+  IMPRINT: '각인', SHAPE: '모양', COLOR: '색상', LINE: '분할선', PRODUCT_NAME: '품목명', STRENGTH: '함량',
+}
+// 현재 방의 마지막 사진만 보관해 분석 실패 시 검증된 파일로 새 작업을 접수한다.
+const lastPhoto = ref<{ file: File; fileId: number; jobId: number; text: string }>()
 let uploadedPhotoId: number | undefined
 let photoSubmission: { selectedProductId?: number; text: string; clientMessageId: string } | undefined
 const selectedMime = computed(() => {
@@ -313,6 +319,7 @@ watch(
     detailError.value = ''
 
     onPhoto(null)
+    lastPhoto.value = undefined
 
     // 서버 방만 상세 API로 조회한다. demo-로 시작하는 방은 기존 예시 로직이 처리한다.
     if (typeof id === 'string' && !id.startsWith('demo-')) {
@@ -492,6 +499,9 @@ const send = async (selectedProductId?: number) => {
       reply.questionId = accepted.messageId
       jobs.value.set(result.jobId, reply)
       if (!selectedProductId) input.value = ''
+      if (photo && uploadedPhotoId !== undefined) {
+        lastPhoto.value = { file: photo, fileId: uploadedPhotoId, jobId: result.jobId, text }
+      }
       if (isPhotoMode) onPhoto(null)
       void refreshCurrentRoom?.()
     } catch (error) {
@@ -520,6 +530,15 @@ const send = async (selectedProductId?: number) => {
     text: '입력한 품목을 기준으로 DUR 정보를 확인했어요. 성분 중복과 병용 주의 여부를 약사와 다시 확인해 주세요.',
   })
   persistDemo()
+}
+async function retryPhoto(jobId?: number) {
+  const previous = lastPhoto.value
+  if (!previous || previous.jobId !== jobId || selectedPhoto.value || input.value.trim()) return
+  onPhoto(previous.file)
+  photoPicker.value?.restore(previous.file)
+  uploadedPhotoId = previous.fileId
+  input.value = previous.text
+  await send()
 }
 </script>
 
@@ -629,11 +648,27 @@ const send = async (selectedProductId?: number) => {
             <p v-if="item.text">
               {{ item.from === 'ai' ? formatConsultationText(item.text) : item.text }}
             </p>
-            <small v-if="item.status === 'streaming'" role="status">답변 작성 중…</small>
+            <small v-if="item.status === 'streaming'" role="status">{{ item.hasPhoto ? '사진 분석 중…' : '답변 작성 중…' }}</small>
+            <small v-if="item.from === 'ai' && item.hasPhoto && item.status === 'done'" role="status">
+              {{ item.cards?.length ? '사진 분석 완료' : '사진 분석 완료 · 식별 후보가 없어요.' }}
+            </small>
             <small v-if="item.error" role="alert">{{ item.error }}</small>
+            <template v-if="item.from === 'ai' && item.hasPhoto && item.jobId === latestPhotoJob">
+              <button v-if="item.status === 'error' && lastPhoto?.jobId === item.jobId"
+                type="button" :disabled="creating || answering || !!selectedPhoto || !!input.trim()"
+                @click="retryPhoto(item.jobId)">같은 사진으로 다시 분석</button>
+              <button v-else-if="item.status === 'error' || (item.status === 'done' && !item.cards?.length)"
+                type="button" :disabled="creating || answering" @click="openPhotoPicker">사진 다시 첨부</button>
+            </template>
             <div v-for="(card, cardIndex) in item.cards" :key="cardIndex" class="result-card">
               <strong>{{ card.title }}</strong
-              ><span>{{ formatConsultationText(card.description) }}</span>
+              >
+              <dl v-if="card.matchedClues?.length">
+                <div v-for="(clue, clueIndex) in card.matchedClues" :key="clueIndex">
+                  <dt>{{ clueLabels[clue.field] ?? clue.field }}</dt><dd>{{ clue.value }}</dd>
+                </div>
+              </dl>
+              <span v-else>{{ formatConsultationText(card.description) }}</span>
               <a
                 v-if="card.sourceUrl && /^https?:\/\//i.test(card.sourceUrl)"
                 :href="card.sourceUrl"
