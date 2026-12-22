@@ -543,3 +543,47 @@ it('실시간 카드와 복원한 카드에서 품목별 상세 링크와 출처
   await flushPromises()
   checkLinks()
 })
+
+it('허용한 사진만 미리 보고 교체 실패 시 기존 사진을 유지하며 삭제 후 전송을 막는다', async () => {
+  const createPreview = vi.fn((file: File) => 'blob:' + file.name)
+  const revokePreview = vi.fn()
+  vi.stubGlobal('URL', class extends URL {
+    static createObjectURL = createPreview
+    static revokeObjectURL = revokePreview
+  })
+  const { view } = await openConsult('/consult?mode=photo')
+  const picker = view.get('#consult-photo')
+  async function choose(file: File) {
+    Object.defineProperty(picker.element, 'files', { configurable: true, value: [file] })
+    await picker.trigger('change')
+  }
+
+  for (const [name, type] of [
+    ['first.JPG', 'image/jpeg'], ['second.jpeg', 'image/jpeg'],
+    ['third.png', 'image/png'], ['last.webp', 'image/webp'],
+  ] as const) {
+    await choose(new File(['photo'], name, { type }))
+    expect(view.get('.photo-preview').attributes('src')).toBe('blob:' + name)
+  }
+  expect(revokePreview).toHaveBeenCalledTimes(3)
+
+  const oversized = new File([], 'large.png', { type: 'image/png' })
+  Object.defineProperty(oversized, 'size', { value: 10 * 1024 * 1024 + 1 })
+  for (const [file, notice] of [
+    [new File([], 'invalid.gif', { type: 'image/gif' }), '형식'],
+    [new File([], 'invalid.png', { type: 'image/gif' }), '형식'],
+    [oversized, '10MB'],
+  ] as const) {
+    await choose(file)
+    expect(view.get('[role="alert"]').text()).toContain(notice)
+    expect(view.get('.photo-preview').attributes('src')).toBe('blob:last.webp')
+    expect(view.get('.file-copy strong').text()).toBe('last.webp')
+  }
+  expect(view.get('.send').attributes('disabled')).toBeUndefined()
+  await view.get('button[aria-label="last.webp 삭제"]').trigger('click')
+  expect(view.find('.photo-preview').exists()).toBe(false)
+  expect(view.find('[role="alert"]').exists()).toBe(false)
+  expect(view.get('.send').attributes('disabled')).toBeDefined()
+  expect(revokePreview).toHaveBeenCalledWith('blob:last.webp')
+  view.unmount()
+})

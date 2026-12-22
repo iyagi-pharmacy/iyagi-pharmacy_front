@@ -87,6 +87,23 @@ const displayedMessages = computed(() => {
 const answering = computed(() => displayedMessages.value.some((row) => row.status === 'streaming'))
 const input = ref(typeof route.query.q === 'string' ? route.query.q : '')
 const selectedPhoto = ref<File | null>(null)
+const photoPicker = ref<InstanceType<typeof FilePicker> | null>(null)
+const photoError = ref('')
+const photoPreviewUrl = ref('')
+const photoTypes: Record<string, string> = {
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  png: 'image/png',
+  webp: 'image/webp',
+}
+
+// 미리보기 URL은 현재 사진에서만 사용하고 교체·삭제·화면 이탈 시 해제한다.
+watch(selectedPhoto, (file, _, onCleanup) => {
+  const url = file ? URL.createObjectURL(file) : ''
+  photoPreviewUrl.value = url
+  if (url) onCleanup(() => URL.revokeObjectURL(url))
+})
+
 const currentRoom = ref<ConversationSummary>()
 // 새 방을 만들었을 때만 목록을 다시 조회한다. 기존 방 사이의 이동은 목록을 유지한다.
 const lastCreatedRoomId = ref('')
@@ -258,6 +275,8 @@ watch(
     detailLoading.value = false
     detailError.value = ''
 
+    onPhoto(null)
+
     // 서버 방만 상세 API로 조회한다. demo-로 시작하는 방은 기존 예시 로직이 처리한다.
     if (typeof id === 'string' && !id.startsWith('demo-')) {
       const controller = new AbortController()
@@ -269,7 +288,6 @@ watch(
       hasSelectedType.value = true
       messages.value = []
       input.value = ''
-      selectedPhoto.value = null
       detailLoading.value = true
 
       try {
@@ -311,7 +329,6 @@ watch(
 
     messages.value = existing?.messages ?? (hasSelectedType.value ? [greeting(mode.value)] : [])
     input.value = typeof route.query.q === 'string' ? route.query.q : ''
-    selectedPhoto.value = null
   },
   { immediate: true },
 )
@@ -339,8 +356,24 @@ const persistDemo = () => {
     router.replace({ path: '/consult', query: { conversationId: currentId.value } })
   }
 }
-const onPhoto = (file: File | null) => {
+function onPhoto(file: File | null) {
+  photoError.value = ''
+  if (file) {
+    const extension = /\.(jpg|jpeg|png|webp)$/i.exec(file.name)?.[1]?.toLowerCase()
+    // MIME이 비어 있는 파일은 확장자로 검사하고, MIME이 있으면 둘이 일치해야 한다.
+    if (!extension || (file.type && file.type !== photoTypes[extension])) {
+      photoError.value = 'JPG, JPEG, PNG, WebP 형식의 사진을 선택해 주세요.'
+    } else if (file.size > 10 * 1024 * 1024) {
+      photoError.value = '10MB 이하의 사진을 선택해 주세요.'
+    }
+  }
+  // 교체에 실패하면 파일명과 미리보기 모두 기존 사진을 유지한다.
+  if (photoError.value) {
+    photoPicker.value?.restore(selectedPhoto.value)
+    return
+  }
   selectedPhoto.value = file
+  if (!file) photoPicker.value?.restore(null)
 }
 const openPhotoPicker = async () => {
   if (mode.value !== 'photo') await selectMode('photo')
@@ -441,6 +474,7 @@ const send = async () => {
       from: 'ai',
       text: '입력한 품목을 기준으로 DUR 정보를 확인했어요. 성분 중복과 병용 주의 여부를 약사와 다시 확인해 주세요.',
     })
+  if (mode.value === 'photo') onPhoto(null)
   persistDemo()
 }
 </script>
@@ -532,11 +566,14 @@ const send = async () => {
             <p>낱알, 포장 또는 처방전 사진에서 식별 후보를 찾아요.</p>
             <FilePicker
               id="consult-photo"
-              accept="image/*"
-              hint="선명한 사진 한 개"
+              ref="photoPicker"
+              accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
+              hint="JPG, JPEG, PNG, WebP · 10MB 이하 한 장"
               :initial-name="selectedPhoto?.name"
               @change="onPhoto"
             />
+            <p v-if="photoError" role="alert">{{ photoError }}</p>
+            <img v-if="photoPreviewUrl" class="photo-preview" :src="photoPreviewUrl" alt="선택한 약 사진 미리보기" />
           </div>
           <article
             v-for="(item, index) in displayedMessages"
@@ -607,7 +644,7 @@ const send = async () => {
                 ? '사진과 함께 질문을 추가할 수 있어요'
                 : '증상이나 약 이름을 입력하세요'
           "
-        /><button class="send" type="submit" :disabled="creating || answering || roomUnavailable">
+        /><button class="send" type="submit" :disabled="creating || answering || roomUnavailable || (mode === 'photo' && !selectedPhoto)">
           전송
         </button>
       </form>
@@ -717,6 +754,11 @@ const send = async () => {
   border: 1px solid var(--border);
   border-radius: 12px;
   background: var(--raised);
+}
+.photo-preview {
+  max-width: 100%;
+  max-height: 180px;
+  border-radius: 8px;
 }
 .photo-request p {
   margin: 0;
