@@ -681,6 +681,38 @@ it.each([['pill.JPG', 'image/jpeg'], ['pill.webp', 'image/webp']])('%s 사진 �
   view.unmount()
 })
 
+it.each(['취소', '제거'])('기존 증상 상담에서 첨부 %s 후 같은 방에 증상 질문을 보낸다', async (action) => {
+  vi.stubGlobal('URL', class extends URL {
+    static createObjectURL = () => 'blob:preview'
+    static revokeObjectURL = vi.fn()
+  })
+  const sent: unknown[] = []
+  vi.stubGlobal('fetch', vi.fn(async (url: string, options: RequestInit = {}) => {
+    if (url === '/api/auth/csrf') return csrfResponse()
+    if (url === '/api/v1/ai/conversations/12/messages') {
+      sent.push(JSON.parse(String(options.body)))
+      return acceptedMessageResponse(1, '후속 질문')
+    }
+    return Response.json({ conversationId: 12, mode: 'SYMPTOM', results: [], messages: [] })
+  }))
+  const { view } = await openConsult('/consult?conversationId=12')
+  await view.get('#consult-message').setValue('후속 질문')
+  await view.get('button[aria-label="사진 첨부"]').trigger('click')
+  const picker = view.get('#consult-photo')
+  if (action === '제거') {
+    Object.defineProperty(picker.element, 'files', { value: [new File(['x'], 'pill.png', { type: 'image/png' })] })
+    await picker.trigger('change')
+    await view.get('.file-remove').trigger('click')
+  } else {
+    await picker.trigger('cancel')
+  }
+  expect(view.get('.send').attributes('disabled')).toBeUndefined()
+  await view.get('form').trigger('submit')
+  await flushPromises()
+  expect(sent).toEqual([expect.objectContaining({ mode: 'SYMPTOM', text: '후속 질문' })])
+  view.unmount()
+})
+
 it('사진 첨부 이력이 있는 방에서만 재진입 후 텍스트 후속 질문을 허용한다', async () => {
   vi.stubGlobal('fetch', vi.fn(async (url: string) => {
     const id = Number(url.split('/').pop())

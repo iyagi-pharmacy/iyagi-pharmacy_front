@@ -30,7 +30,7 @@ const greeting = (type: ConsultationType): ConsultationMessage => ({
         ? '약 사진을 올려주세요. 낱알, 포장 또는 처방전 사진을 사용할 수 있어요.'
         : '안녕하세요. 어떤 증상이 가장 불편한가요? 증상이 시작된 시점도 함께 알려주세요.',
 })
-const mode = ref<ConsultationType>('symptom')
+const conversationMode = ref<ConsultationType>('symptom')
 const currentId = ref('')
 type ChatMessage = ConsultationMessage & {
   hasPhoto?: boolean
@@ -91,6 +91,7 @@ const displayedMessages = computed(() => {
 const answering = computed(() => displayedMessages.value.some((row) => row.status === 'streaming'))
 const input = ref(typeof route.query.q === 'string' ? route.query.q : '')
 const selectedPhoto = ref<File | null>(null)
+const mode = computed(() => selectedPhoto.value ? 'photo' : conversationMode.value)
 const photoPicker = ref<InstanceType<typeof FilePicker> | null>(null)
 const photoError = ref('')
 const photoPreviewUrl = ref('')
@@ -328,7 +329,7 @@ watch(
 
       // 이전 방의 메시지나 입력이 다음 방에 잠깐 보이지 않게 한다.
       currentId.value = ''
-      mode.value = 'symptom'
+      conversationMode.value = 'symptom'
       hasSelectedType.value = true
       messages.value = []
       input.value = ''
@@ -342,7 +343,7 @@ watch(
 
         displayHistory(detail)
         // 증상 상담에서 사진을 보낸 방도 상세에서 돌아오면 사진 후속 질문을 이어간다.
-        mode.value = detail.mode === 'PHOTO' || hasAcceptedPhoto.value ? 'photo' : 'symptom'
+        conversationMode.value = detail.mode === 'PHOTO' || hasAcceptedPhoto.value ? 'photo' : 'symptom'
       } catch (error) {
         if (!controller.signal.aborted) {
           detailError.value =
@@ -361,7 +362,7 @@ watch(
     currentRoom.value = undefined
     const existing = conversations.find((item) => item.id === id)
     const requestedMode = route.query.mode
-    mode.value =
+    conversationMode.value =
       existing?.type ??
       (requestedMode === 'photo' || requestedMode === 'interaction' ? requestedMode : 'symptom')
 
@@ -424,8 +425,7 @@ function onPhoto(file: File | null) {
   if (!file) photoPicker.value?.restore(null)
 }
 const openPhotoPicker = async () => {
-  if (selectedServerId.value) mode.value = 'photo'
-  else if (mode.value !== 'photo') await selectMode('photo')
+  if (!selectedServerId.value && mode.value !== 'photo') await selectMode('photo')
   await nextTick()
   document.getElementById('consult-photo')?.click()
 }
@@ -505,6 +505,7 @@ const send = async (chosenProductId?: number) => {
       jobs.value.set(result.jobId, reply)
       if (!chosenProductId) input.value = ''
       if (photo && uploadedPhotoId !== undefined) {
+        conversationMode.value = 'photo'
         lastPhoto.value = { file: photo, fileId: uploadedPhotoId, jobId: result.jobId, text }
       }
       if (isPhotoMode) onPhoto(null)
@@ -630,7 +631,7 @@ async function retryPhoto(jobId?: number) {
             <!-- 생성에 실패하면 입력창에 남은 질문으로 다시 시도한다. -->
             <button type="button" @click="send(photoSubmission?.text === '' ? photoSubmission.selectedProductId : undefined)">다시 시도</button>
           </div>
-          <fieldset v-if="mode === 'photo'" class="photo-request" :disabled="creating">
+          <fieldset v-if="selectedServerId || mode === 'photo'" v-show="mode === 'photo' || photoError" class="photo-request" :disabled="creating">
             <strong>{{ hasAcceptedPhoto ? '약 사진 추가' : '약 사진을 올려주세요' }}</strong>
             <p>낱알, 포장 또는 처방전 사진에서 식별 후보를 찾아요.</p>
             <FilePicker
