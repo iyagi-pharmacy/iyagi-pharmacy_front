@@ -1,3 +1,5 @@
+import type { ReplyCard } from './consultationStream'
+
 // crsf 토큰을 가져오는 함수
 async function fetchCsrfToken(signal: AbortSignal): Promise<string> {
   const response = await fetch('/api/auth/csrf', {
@@ -99,15 +101,7 @@ interface ConversationDetail extends ConversationSummary {
     createdAt: string
     attachments: { fileName: string }[]
   }[]
-  results: {
-    matchedClues?: { field: string; value: string }[] | null
-    productId?: number | null
-    messageId: number
-    title: string
-    description: string
-    sourceName: string
-    sourceUrl: string
-  }[]
+  results: (ReplyCard & { messageId: number })[]
 }
 
 interface AcceptedMessageResponse {
