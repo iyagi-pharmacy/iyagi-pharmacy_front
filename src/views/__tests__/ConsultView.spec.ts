@@ -953,3 +953,71 @@ it('병용 상담에서 품목 ID로 중복을 막고 두 약을 교체하거나
   expect(view.get('.send').attributes('disabled')).toBeDefined()
   expect(fetchMock).toHaveBeenCalledTimes(3)
 })
+
+it('병용 접수 재시도는 같은 키를 쓰고 완료된 조합의 후속 질문만 품목 ID를 생략한다', async () => {
+  const rooms: unknown[] = []
+  const requests: { mode: string; productIds?: number[]; text: string; clientMessageId: string }[] = []
+  const base = '/api/v1/ai/conversations'
+  vi.stubGlobal('fetch', vi.fn(async (url: string, options: RequestInit) => {
+    if (url === '/api/auth/csrf') return csrfResponse()
+    if (url === base) {
+      rooms.push(JSON.parse(String(options.body)))
+      return Response.json({ conversationId: 55 }, { status: 201 })
+    }
+    if (url === base + '/55') {
+      return Response.json({ conversationId: 55, mode: 'INTERACTION', messages: [], results: [] })
+    }
+    if (url === base + '/55/messages') {
+      const body = JSON.parse(String(options.body))
+      requests.push(body)
+      if (requests.length === 1) throw new TypeError('연결 끊김')
+      return acceptedMessageResponse(requests.length - 1, body.text)
+    }
+    throw new Error(url)
+  }))
+  const { view, router } = await openConsult('/consult?mode=interaction')
+  const choose = (id: number) => {
+    view.getComponent({ name: 'InteractionDrugPicker' }).vm.$emit('update:modelValue', [
+      { productId: 22, name: '가정' }, { productId: id, name: '나정' },
+    ])
+  }
+  async function submit(text: string) {
+    await view.get('#consult-message').setValue(text)
+    await view.get('.chat-input').trigger('submit')
+    await flushPromises()
+  }
+  choose(11)
+  await submit('병용 확인')
+  expect(router.currentRoute.value.query.conversationId).toBe('55')
+  expect(view.get<HTMLInputElement>('#consult-message').element.value).toBe('병용 확인')
+  await view.get('[role="alert"] button').trigger('click')
+  await flushPromises()
+  expect(requests[0]).toEqual({
+    mode: 'INTERACTION', text: '병용 확인', productIds: [11, 22], clientMessageId: expect.any(String),
+  })
+  expect(requests[1]).toEqual(requests[0])
+  const stream = TestEventSource.connections[0]!
+  expect(stream.url).toBe(base + '/55/events')
+  emitReply(stream, 'delta', 1, { text: '판정 답변' })
+  emitReply(stream, 'done', 1)
+  await flushPromises()
+  expect(view.text()).toContain('판정 답변')
+  await submit('근거가 뭔가요?')
+  expect(requests[2]).toEqual({
+    mode: 'INTERACTION', text: '근거가 뭔가요?', clientMessageId: expect.any(String),
+  })
+  expect(requests[2]!.clientMessageId).not.toBe(requests[1]!.clientMessageId)
+  emitReply(stream, 'done', 2)
+  await flushPromises()
+  choose(33)
+  await submit('다른 조합')
+  expect(requests[3]?.productIds).toEqual([22, 33])
+  emitReply(stream, 'error', 3, { message: '분석 실패' })
+  await flushPromises()
+  await submit('다른 조합')
+  expect(requests[4]?.productIds).toEqual([22, 33])
+  expect(requests[4]!.clientMessageId).not.toBe(requests[3]!.clientMessageId)
+  expect(rooms).toEqual([{ mode: 'INTERACTION' }])
+  expect(TestEventSource.connections).toHaveLength(1)
+  view.unmount()
+})
