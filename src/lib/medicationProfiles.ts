@@ -33,7 +33,7 @@ async function getCsrfToken(signal: AbortSignal) {
   return token
 }
 
-async function writeWithCsrf(method: 'POST' | 'PUT', url: string, body: object, signal: AbortSignal) {
+async function writeWithCsrf(method: 'POST' | 'PUT' | 'PATCH', url: string, body: object, signal: AbortSignal) {
   const token = await getCsrfToken(signal)
   const multipart = body instanceof FormData
   const headers: Record<string, string> = multipart
@@ -168,4 +168,21 @@ export async function createMedicationReminder(
 ) {
   const response = await writeWithCsrf('POST', remindersUrl(medicationId), reminder, signal)
   return readData<MedicationReminder>(response, 201, '복약 알림을 등록하지 못했어요.')
+}
+
+export async function updateMedicationReminder(
+  reminderId: number, changes: Pick<MedicationReminder, 'localTime' | 'weekdays' | 'active'>, signal: AbortSignal,
+) {
+  const response = await writeWithCsrf('PATCH', `/api/reminders/${reminderId}`, changes, signal)
+  return readData<MedicationReminder>(response, 200, '복약 알림을 수정하지 못했어요.')
+}
+
+export async function deleteMedicationReminder(reminderId: number, signal: AbortSignal) {
+  const response = await fetch(`/api/reminders/${reminderId}`, {
+    method: 'DELETE', credentials: 'include', signal,
+    headers: { 'X-XSRF-TOKEN': await getCsrfToken(signal) },
+  })
+  if (response.status === 204) return
+  const body = await response.json().catch(() => ({}))
+  throw new MedicationApiError(body.message || '복약 알림을 삭제하지 못했어요.', body.code)
 }
