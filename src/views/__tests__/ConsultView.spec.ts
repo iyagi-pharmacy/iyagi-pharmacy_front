@@ -699,31 +699,46 @@ it('사진 첨부 이력이 있는 방에서만 재진입 후 텍스트 후속 �
   view.unmount()
 })
 
-it.each(['PHOTO', 'SYMPTOM'])('%s 상담에서 사진 후보를 선택하고 품목 상세를 거쳐 같은 방에서 후속 질문을 보낸다', async (roomMode) => {
+it.each(['PHOTO', 'SYMPTOM'])('%s 상담에서 사진을 전송하고 실시간 후보를 선택한 뒤 품목 상세를 거쳐 같은 방에서 후속 질문을 보낸다', async (roomMode) => {
+  const cards = [
+    { productId: 11, title: '품목11', description: '흰색' },
+    { productId: 22, title: '품목22', description: '노랑', matchedClues: [{ field: 'COLOR', value: '노랑' }] },
+  ]
+  const file = new File(['photo'], '포장.png', { type: 'image/png' })
+  vi.stubGlobal('URL', class extends URL {
+    static createObjectURL = () => 'blob:photo'
+    static revokeObjectURL = vi.fn()
+  })
   const requests: Record<string, unknown>[] = []
-  vi.stubGlobal('fetch', vi.fn(async (url: string, options: RequestInit = {}) => {
+  vi.stubGlobal('fetch', vi.fn(async (resource: string | URL, options: RequestInit = {}) => {
+    const url = new URL(resource, window.location.origin).pathname
+    if (url === '/api/v1/files/upload-requests') {
+      return Response.json({ fileId: 25, uploadUrl: '/api/v1/files/25/content?signature=test' })
+    }
+    if (url === '/api/v1/files/25/content') {
+      expect(options.body).toBe(file)
+      return new Response(null, { status: 204 })
+    }
+    if (url === '/api/v1/files/25/complete') return Response.json({ fileId: 25, status: 'VERIFIED' })
     if (url === '/api/auth/csrf') return csrfResponse()
     if (url === '/api/v1/drugs/22') return Response.json({ data: {
       productId: 22, name: '품목22', indications: '품목22 허가 정보', sourceUrl: 'https://nedrug.mfds.go.kr/',
     } })
     if (url === '/api/v1/ai/conversations/12/messages') {
       requests.push(JSON.parse(String(options.body)))
-      return acceptedMessageResponse(requests.length === 1 ? 3 : 5, String(requests.at(-1)?.text || '기본 정보'))
+      return acceptedMessageResponse(requests.length * 2 - 1, String(requests.at(-1)?.text || '기본 정보'))
     }
+    expect(url).toBe('/api/v1/ai/conversations/12')
+    // 선택 전에는 저장된 후보를 비워 두어 카드가 실제 SSE result 경로에서만 나타나게 한다.
     return Response.json({
       conversationId: 12, mode: roomMode,
-      messages: [
+      messages: requests.length < 2 ? [] : [
         { role: 'USER', messageId: 1, jobId: 1, text: '사진', attachments: [{ fileName: '사진' }] },
         { role: 'ASSISTANT', messageId: 2, jobId: 1, text: '후보' },
-        ...(requests.length ? [
-          { role: 'USER', messageId: 3, jobId: 3, text: '기본 정보', selectedProductId: 22 },
-          { role: 'ASSISTANT', messageId: 4, jobId: 3, text: '공식 설명' },
-        ] : []),
+        { role: 'USER', messageId: 3, jobId: 3, text: '기본 정보', selectedProductId: 22 },
+        { role: 'ASSISTANT', messageId: 4, jobId: 3, text: '공식 설명' },
       ],
-      results: [
-        { messageId: 2, productId: 11, title: '품목11', description: '흰색' },
-        { messageId: 2, productId: 22, title: '품목22', description: '노랑', matchedClues: [{ field: 'COLOR', value: '노랑' }] },
-      ],
+      results: requests.length < 2 ? [] : cards.map(card => ({ ...card, messageId: 2 })),
     })
   }))
   const path = '/consult?conversationId=12'
@@ -737,12 +752,24 @@ it.each(['PHOTO', 'SYMPTOM'])('%s 상담에서 사진 후보를 선택하고 품
   await router.push(path)
   const view = mount(RouterView, { global: { plugins: [router], stubs: { ConversationList: true } } })
   await flushPromises()
+  if (roomMode === 'SYMPTOM') await view.get('button[aria-label="사진 첨부"]').trigger('click')
+  const picker = view.get('#consult-photo')
+  Object.defineProperty(picker.element, 'files', { value: [file] })
+  await picker.trigger('change')
+  await view.get('form').trigger('submit')
+  await flushPromises()
+  expect(requests).toEqual([{ mode: 'PHOTO', fileId: 25, text: '', clientMessageId: expect.any(String) }])
+  expect(view.find('.choose-drug').exists()).toBe(false)
+  const stream = TestEventSource.connections[0]!
+  emitReply(stream, 'result', 1, { cards })
+  emitReply(stream, 'done', 1)
+  await flushPromises()
   await view.get('#consult-message').setValue('이 약의 주의사항은?')
   expect(view.get('.result-card dl').text()).toContain('색상노랑')
   expect(view.findAll('.choose-drug')).toHaveLength(2)
   await view.findAll('.choose-drug')[1]!.trigger('click')
   await flushPromises()
-  expect(requests).toEqual([{ mode: 'PHOTO', selectedProductId: 22, text: '', clientMessageId: expect.any(String) }])
+  expect(requests[1]).toEqual({ mode: 'PHOTO', selectedProductId: 22, text: '', clientMessageId: expect.any(String) })
   expect(view.get('.selected-drug').text()).toContain('품목22')
   expect((view.get('#consult-message').element as HTMLInputElement).value).toBe('이 약의 주의사항은?')
   await view.findAll('.result-card')[1]!.get('a').trigger('click')
@@ -758,7 +785,7 @@ it.each(['PHOTO', 'SYMPTOM'])('%s 상담에서 사진 후보를 선택하고 품
   await view.get('#consult-message').setValue('주의사항을 알려주세요')
   await view.get('form').trigger('submit')
   await flushPromises()
-  expect(requests[1]).toEqual({
+  expect(requests[2]).toEqual({
     mode: 'PHOTO', selectedProductId: 22, text: '주의사항을 알려주세요', clientMessageId: expect.any(String),
   })
   expect((view.get('#consult-message').element as HTMLInputElement).value).toBe('')
