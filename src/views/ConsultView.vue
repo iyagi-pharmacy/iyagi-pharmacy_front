@@ -338,10 +338,11 @@ watch(
         const detail = await fetchConversationDetail(id, controller.signal)
         if (controller.signal.aborted) return
 
-        mode.value = detail.mode === 'PHOTO' ? 'photo' : 'symptom'
         currentId.value = String(detail.conversationId)
 
         displayHistory(detail)
+        // 증상 상담에서 사진을 보낸 방도 상세에서 돌아오면 사진 후속 질문을 이어간다.
+        mode.value = detail.mode === 'PHOTO' || hasAcceptedPhoto.value ? 'photo' : 'symptom'
       } catch (error) {
         if (!controller.signal.aborted) {
           detailError.value =
@@ -429,14 +430,14 @@ const openPhotoPicker = async () => {
   document.getElementById('consult-photo')?.click()
 }
 
-const send = async (selectedProductId?: number) => {
+const send = async (chosenProductId?: number) => {
   if (roomUnavailable.value || creating.value || answering.value || !hasSelectedType.value) return
 
-  const text = selectedProductId ? '' : input.value.trim()
+  const text = chosenProductId ? '' : input.value.trim()
   const photo = selectedPhoto.value
   const isPhotoMode = mode.value === 'photo'
-  if (selectedProductId && (!isPhotoMode || photo || !hasAcceptedPhoto.value)) return
-  if (isPhotoMode && !selectedProductId && !canSendPhotoMessage.value) return
+  if (chosenProductId && (!isPhotoMode || photo || !hasAcceptedPhoto.value)) return
+  if (isPhotoMode && !chosenProductId && !canSendPhotoMessage.value) return
   if (mode.value !== 'photo' && !text) return
 
   // 입력 검증을 통과한 첫 전송에서만 서버 방을 만든다.
@@ -475,6 +476,10 @@ const send = async (selectedProductId?: number) => {
         if (controller.signal.aborted) return
         uploadedPhotoId = fileId
       }
+      // 품목 선택은 빈 본문으로, 이후 질문은 같은 품목 ID와 사용자가 작성한 본문으로 보낸다.
+      const selectedProductId = isPhotoMode && !photo
+        ? chosenProductId ?? selectedProduct.value?.productId ?? undefined
+        : undefined
       if (isPhotoMode && (photoSubmission?.text !== text || photoSubmission?.selectedProductId !== selectedProductId)) {
         photoSubmission = { text, selectedProductId, clientMessageId: crypto.randomUUID() }
       }
@@ -498,7 +503,7 @@ const send = async (selectedProductId?: number) => {
       const reply = jobs.value.get(result.jobId) ?? newReply(result.jobId)
       reply.questionId = accepted.messageId
       jobs.value.set(result.jobId, reply)
-      if (!selectedProductId) input.value = ''
+      if (!chosenProductId) input.value = ''
       if (photo && uploadedPhotoId !== undefined) {
         lastPhoto.value = { file: photo, fileId: uploadedPhotoId, jobId: result.jobId, text }
       }
@@ -623,7 +628,7 @@ async function retryPhoto(jobId?: number) {
           <div v-if="createError" role="alert">
             {{ createError }}
             <!-- 생성에 실패하면 입력창에 남은 질문으로 다시 시도한다. -->
-            <button type="button" @click="send(photoSubmission?.selectedProductId)">다시 시도</button>
+            <button type="button" @click="send(photoSubmission?.text === '' ? photoSubmission.selectedProductId : undefined)">다시 시도</button>
           </div>
           <fieldset v-if="mode === 'photo'" class="photo-request" :disabled="creating">
             <strong>{{ hasAcceptedPhoto ? '약 사진 추가' : '약 사진을 올려주세요' }}</strong>

@@ -1,7 +1,8 @@
 import { flushPromises, mount } from '@vue/test-utils'
-import { createMemoryHistory, createRouter } from 'vue-router'
+import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import ConsultView from '../ConsultView.vue'
+import DrugDetailView from '../DrugDetailView.vue'
 
 class TestEventSource extends EventTarget {
   static connections: TestEventSource[] = []
@@ -698,16 +699,19 @@ it('사진 첨부 이력이 있는 방에서만 재진입 후 텍스트 후속 �
   view.unmount()
 })
 
-it('최근 사진의 후보를 선택하고 작성 중인 질문과 재진입 시 선택을 유지한다', async () => {
+it.each(['PHOTO', 'SYMPTOM'])('%s 상담에서 사진 후보를 선택하고 품목 상세를 거쳐 같은 방에서 후속 질문을 보낸다', async (roomMode) => {
   const requests: Record<string, unknown>[] = []
   vi.stubGlobal('fetch', vi.fn(async (url: string, options: RequestInit = {}) => {
     if (url === '/api/auth/csrf') return csrfResponse()
-    if (url.endsWith('/messages')) {
+    if (url === '/api/v1/drugs/22') return Response.json({ data: {
+      productId: 22, name: '품목22', indications: '품목22 허가 정보', sourceUrl: 'https://nedrug.mfds.go.kr/',
+    } })
+    if (url === '/api/v1/ai/conversations/12/messages') {
       requests.push(JSON.parse(String(options.body)))
-      return acceptedMessageResponse(3, '이 약의 기본 정보를 알려주세요.')
+      return acceptedMessageResponse(requests.length === 1 ? 3 : 5, String(requests.at(-1)?.text || '기본 정보'))
     }
     return Response.json({
-      conversationId: 12, mode: 'PHOTO',
+      conversationId: 12, mode: roomMode,
       messages: [
         { role: 'USER', messageId: 1, jobId: 1, text: '사진', attachments: [{ fileName: '사진' }] },
         { role: 'ASSISTANT', messageId: 2, jobId: 1, text: '후보' },
@@ -723,7 +727,16 @@ it('최근 사진의 후보를 선택하고 작성 중인 질문과 재진입 �
     })
   }))
   const path = '/consult?conversationId=12'
-  const { view } = await openConsult(path)
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/consult', name: 'consult', component: ConsultView },
+      { path: '/drugs/:id', component: DrugDetailView },
+    ],
+  })
+  await router.push(path)
+  const view = mount(RouterView, { global: { plugins: [router], stubs: { ConversationList: true } } })
+  await flushPromises()
   await view.get('#consult-message').setValue('이 약의 주의사항은?')
   expect(view.get('.result-card dl').text()).toContain('색상노랑')
   expect(view.findAll('.choose-drug')).toHaveLength(2)
@@ -732,10 +745,24 @@ it('최근 사진의 후보를 선택하고 작성 중인 질문과 재진입 �
   expect(requests).toEqual([{ mode: 'PHOTO', selectedProductId: 22, text: '', clientMessageId: expect.any(String) }])
   expect(view.get('.selected-drug').text()).toContain('품목22')
   expect((view.get('#consult-message').element as HTMLInputElement).value).toBe('이 약의 주의사항은?')
+  await view.findAll('.result-card')[1]!.get('a').trigger('click')
+  await flushPromises()
+  expect(router.currentRoute.value.fullPath).toBe('/drugs/22?conversationId=12')
+  expect(view.get('.drug-sections').text()).toContain('품목22 허가 정보')
+  expect(view.get('.source a').attributes('href')).toBe('https://nedrug.mfds.go.kr/')
+  await view.get('.actions a').trigger('click')
+  await flushPromises()
+  expect(router.currentRoute.value.fullPath).toBe(path)
+  expect(view.findAll('.choose-drug')[1]!.attributes('aria-pressed')).toBe('true')
+  expect(view.get('.selected-drug').text()).toContain('품목22')
+  await view.get('#consult-message').setValue('주의사항을 알려주세요')
+  await view.get('form').trigger('submit')
+  await flushPromises()
+  expect(requests[1]).toEqual({
+    mode: 'PHOTO', selectedProductId: 22, text: '주의사항을 알려주세요', clientMessageId: expect.any(String),
+  })
+  expect((view.get('#consult-message').element as HTMLInputElement).value).toBe('')
   view.unmount()
-  const restored = await openConsult(path)
-  expect(restored.view.findAll('.choose-drug')[1]!.attributes('aria-pressed')).toBe('true')
-  restored.view.unmount()
 })
 
 it('자동 제목을 갱신하고 목록에서 취소 및 이름 변경을 처리한다', async () => {
