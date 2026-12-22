@@ -742,10 +742,8 @@ it('자동 제목을 갱신하고 목록에서 취소 및 이름 변경을 처�
   await flushPromises()
   expect(view.get('h2').text()).toBe(title)
   expect(view.get('.conversation-row strong').text()).toBe(title)
-  const edit = async () => {
-    await view.get('.actions button').trigger('click')
-    await view.get('.rename-action').trigger('click')
-  }
+  expect(view.find('.room-entry button').exists()).toBe(false)
+  const edit = () => view.get('.conversation-row strong').trigger('dblclick')
   await edit()
   await view.get('.rename input').trigger('keydown', { key: 'Escape' })
   expect(writes).toEqual([])
@@ -760,4 +758,47 @@ it('자동 제목을 갱신하고 목록에서 취소 및 이름 변경을 처�
   expect(view.get('h2').text()).toBe('내 약 정보')
   expect(view.get('.conversation-row strong').text()).toBe('내 약 정보')
   view.unmount()
+})
+
+it('제목 더블클릭은 이동 없이 편집하고 바깥 클릭은 저장하며 한 번 클릭은 방을 연다', async () => {
+  const rooms = [12, 13].map(conversationId => ({
+    conversationId, title: '상담 ' + conversationId, updatedAt: '2026-12-21T10:00:00Z', mode: 'PHOTO',
+  }))
+  const writes: string[] = []
+  vi.stubGlobal('fetch', vi.fn(async (url: string | URL, options: RequestInit = {}) => {
+    const path = new URL(url, window.location.origin).pathname
+    if (path === '/api/auth/csrf') return csrfResponse()
+    if (path.endsWith('/13/title') && options.method === 'PATCH') {
+      const title = JSON.parse(String(options.body)).title
+      writes.push(title)
+      return Response.json({ title })
+    }
+    const room = rooms.find(item => path.endsWith('/' + item.conversationId))
+    return Response.json(room ? { ...room, messages: [], results: [] } : { items: rooms, nextCursor: null })
+  }))
+  const { view, router } = await openConsult('/consult?conversationId=12', true)
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    const title = () => view.get('.conversation-row[href$="conversationId=13"] strong')
+    await title().trigger('click', { detail: 1 })
+    await title().trigger('click', { detail: 2 })
+    await title().trigger('dblclick')
+    await vi.advanceTimersByTimeAsync(500)
+    expect(router.currentRoute.value.query.conversationId).toBe('12')
+    const input = view.get('.rename input')
+    const element = input.element as HTMLInputElement
+    expect(element.value.slice(element.selectionStart!, element.selectionEnd!)).toBe('상담 13')
+    await input.setValue('바뀐 제목')
+    document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    await flushPromises()
+    expect(writes).toEqual(['바뀐 제목'])
+    expect(title().text()).toBe('바뀐 제목')
+    await title().trigger('click', { detail: 1 })
+    await vi.advanceTimersByTimeAsync(500)
+    await flushPromises()
+    expect(router.currentRoute.value.query.conversationId).toBe('13')
+  } finally {
+    vi.useRealTimers()
+    view.unmount()
+  }
 })
