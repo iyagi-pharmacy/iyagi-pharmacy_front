@@ -587,3 +587,91 @@ it('허용한 사진만 미리 보고 교체 실패 시 기존 사진을 유지�
   expect(revokePreview).toHaveBeenCalledWith('blob:last.webp')
   view.unmount()
 })
+
+it.each([['pill.JPG', 'image/jpeg'], ['pill.webp', 'image/webp']])('%s 사진 접수 실패 후 같은 전송 키로 재시도하고 텍스트 질문을 이어간다', async (name, mimeType) => {
+  vi.stubGlobal('URL', class extends URL {
+    static createObjectURL = () => 'blob:photo'
+    static revokeObjectURL = vi.fn()
+  })
+  const file = new File(['image'], name, { type: mimeType })
+  const messages: Record<string, unknown>[] = []
+  const requests: string[] = []
+  const fetchMock = vi.fn(async (url: string | URL, options: RequestInit = {}) => {
+    const path = String(url).replace(window.location.origin, '')
+    if (path === '/api/auth/csrf') return csrfResponse()
+    requests.push(path)
+    if (path === '/api/v1/ai/conversations') {
+      expect(JSON.parse(String(options.body))).toEqual({ mode: 'PHOTO' })
+      return Response.json({ conversationId: 12 })
+    }
+    if (path === '/api/v1/files/upload-requests') {
+      expect(JSON.parse(String(options.body))).toEqual({
+        purpose: 'AI_CONSULTATION_PHOTO', mimeType, sizeBytes: file.size,
+      })
+      return Response.json({ fileId: 25, uploadUrl: '/api/v1/files/25/content?signature=test' })
+    }
+    if (path === '/api/v1/files/25/content?signature=test') {
+      expect(options.method).toBe('PUT')
+      expect(options.body).toBe(file)
+      return new Response(null, { status: 204 })
+    }
+    if (path === '/api/v1/files/25/complete') return Response.json({ fileId: 25, status: 'VERIFIED' })
+    if (path === '/api/v1/ai/conversations/12/messages') {
+      messages.push(JSON.parse(String(options.body)))
+      if (messages.length === 1) throw new TypeError('connection lost')
+      return acceptedMessageResponse(1, '사진 속 의약품 후보를 찾아주세요.')
+    }
+    return historyResponse(12, [])
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  const { view, router } = await openConsult('/consult?mode=photo')
+  await view.get('#consult-message').setValue('첫 질문')
+  await view.get('form').trigger('submit')
+  expect(fetchMock).not.toHaveBeenCalled()
+  await view.get('#consult-message').setValue('')
+  const picker = view.get('#consult-photo')
+  Object.defineProperty(picker.element, 'files', { value: [file] })
+  await picker.trigger('change')
+  await view.get('form').trigger('submit')
+  await flushPromises()
+  expect(view.find('.photo-preview').exists()).toBe(true)
+  expect(router.currentRoute.value.query.conversationId).toBe('12')
+  await view.get('[role="alert"] button').trigger('click')
+  await flushPromises()
+  expect(requests).toEqual([
+    '/api/v1/ai/conversations', '/api/v1/files/upload-requests',
+    '/api/v1/files/25/content?signature=test', '/api/v1/files/25/complete',
+    '/api/v1/ai/conversations/12/messages', '/api/v1/ai/conversations/12/messages',
+    '/api/v1/ai/conversations/12',
+  ])
+  expect(messages[0]).toEqual({ mode: 'PHOTO', fileId: 25, text: '', clientMessageId: expect.any(String) })
+  expect(messages[1]).toEqual(messages[0])
+  expect(view.find('.photo-preview').exists()).toBe(false)
+  emitReply(TestEventSource.connections[0]!, 'done', 1)
+  await flushPromises()
+  await view.get('#consult-message').setValue('어느 면을 찍을까요?')
+  expect(view.get('.send').attributes('disabled')).toBeUndefined()
+  await view.get('form').trigger('submit')
+  await flushPromises()
+  expect(messages[2]).toEqual({ mode: 'PHOTO', text: '어느 면을 찍을까요?', clientMessageId: expect.any(String) })
+  expect(requests.filter(path => path.includes('/files/'))).toHaveLength(3)
+  view.unmount()
+})
+
+it('사진 첨부 이력이 있는 방에서만 재진입 후 텍스트 후속 질문을 허용한다', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    const id = Number(url.split('/').pop())
+    return Response.json({
+      conversationId: id, mode: 'PHOTO', results: [],
+      messages: [{ role: 'USER', messageId: 1, text: '질문', attachments: id === 12 ? [{ fileName: '상담 사진' }] : [] }],
+    })
+  }))
+  const { view, router } = await openConsult('/consult?conversationId=12')
+  await view.get('#consult-message').setValue('후속 질문')
+  expect(view.get('.send').attributes('disabled')).toBeUndefined()
+  await router.push('/consult?conversationId=13')
+  await flushPromises()
+  await view.get('#consult-message').setValue('첫 질문')
+  expect(view.get('.send').attributes('disabled')).toBeDefined()
+  view.unmount()
+})
