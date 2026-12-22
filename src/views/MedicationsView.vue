@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
-import IconPill from '../components/icons/IconPill.vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
+import MedicationImage from '../components/MedicationImage.vue'
 import { medications, takenRecords } from '../data/mockData'
 
-import { createFamilyProfile, getMedicationProfiles } from '../lib/medicationProfiles'
+import { createFamilyProfile, deleteMedication, getMedicationProfiles, getProfileMedications } from '../lib/medicationProfiles'
+import { hasMedicationEnded } from '../lib/medicationDates'
 import { useAuthStore } from '../stores/auth'
-import type { FamilyRelationship, MedicationProfileSummary } from '../types/contracts'
+import type { FamilyRelationship, MedicationProfileSummary, UserMedicationSummary } from '../types/contracts'
 
 const relationships: Record<FamilyRelationship, string> = {
   PARENT: '부모',
@@ -15,6 +17,7 @@ const relationships: Record<FamilyRelationship, string> = {
   OTHER: '기타',
 }
 const auth = useAuthStore()
+const route = useRoute()
 const request = new AbortController()
 const profiles = ref<MedicationProfileSummary[]>([])
 const selectedProfileId = ref<number | null>(null)
@@ -30,8 +33,14 @@ const relationship = ref<FamilyRelationship | ''>('')
 const saving = ref(false)
 const familyError = ref('')
 const reminderOpen = ref(false)
-const profileMedications = computed(() => medications.filter((item) => item.profile === selectedProfile.value?.name))
-const currentMedication = computed(() => profileMedications.value.find((item) => item.active))
+const profileMedications = ref<UserMedicationSummary[]>([])
+const medicationLoading = ref(false)
+const medicationError = ref('')
+const medicationRetry = ref(0)
+const deletingId = ref<number | null>(null)
+const expandedMedicationIds = ref(new Set<number>())
+const deletionError = ref('')
+const currentMedication = computed(() => medications.find((item) => item.profile === selectedProfile.value?.name && item.active))
 const recordKey = computed(() => `${selectedProfileId.value}:${currentMedication.value?.id ?? 'none'}:2026-12-09`)
 const taken = computed({ get: () => Boolean(takenRecords[recordKey.value]), set: (value) => { takenRecords[recordKey.value] = value } })
 
@@ -40,7 +49,11 @@ async function loadProfiles() {
   listError.value = ''
   try {
     profiles.value = await getMedicationProfiles(request.signal)
-    if (!selectedProfile.value) selectedProfileId.value = profiles.value[0]?.profileId ?? null
+    if (!selectedProfile.value) {
+      const requestedId = typeof route.query.profileId === 'string' ? Number(route.query.profileId) : null
+      selectedProfileId.value = profiles.value.find(({ profileId }) => profileId === requestedId)?.profileId
+        ?? profiles.value[0]?.profileId ?? null
+    }
   } catch (error) {
     if (!request.signal.aborted) {
       listError.value = error instanceof Error ? error.message : '복약 대상 목록을 불러오지 못했어요.'
@@ -76,6 +89,56 @@ async function saveFamily() {
     saving.value = false
   }
 }
+
+function toggleMedication(medicationId: number) {
+  if (expandedMedicationIds.value.has(medicationId)) expandedMedicationIds.value.delete(medicationId)
+  else expandedMedicationIds.value.add(medicationId)
+}
+
+async function removeMedication(medicine: UserMedicationSummary) {
+  const profileId = selectedProfileId.value
+  if (deletingId.value !== null || profileId === null) return
+  const name = medicine.drugName || medicine.enteredName || '이 복용약'
+  if (!window.confirm(`“${name}”을(를) 삭제할까요?`)) return
+
+  deletingId.value = medicine.medicationId
+  deletionError.value = ''
+  try {
+    await deleteMedication(medicine.medicationId, request.signal)
+    if (request.signal.aborted || selectedProfileId.value !== profileId) return
+    profileMedications.value = profileMedications.value.filter(({ medicationId }) => medicationId !== medicine.medicationId)
+    expandedMedicationIds.value.delete(medicine.medicationId)
+    medicationRetry.value++
+  } catch (error) {
+    if (!request.signal.aborted && selectedProfileId.value === profileId) {
+      deletionError.value = error instanceof Error ? error.message : '복용약을 삭제하지 못했어요.'
+    }
+  } finally {
+    deletingId.value = null
+  }
+}
+
+watch([selectedProfileId, medicationRetry], async ([profileId], [previousProfileId], onCleanup) => {
+  if (profileId !== previousProfileId) {
+    profileMedications.value = []
+    deletionError.value = ''
+    expandedMedicationIds.value.clear()
+  }
+  medicationError.value = ''
+  medicationLoading.value = profileId !== null
+  if (profileId === null) return
+
+  const controller = new AbortController()
+  onCleanup(() => controller.abort())
+  try {
+    const result = await getProfileMedications(profileId, controller.signal)
+    if (!controller.signal.aborted) profileMedications.value = result
+  } catch (error) {
+    if (!controller.signal.aborted) medicationError.value = error instanceof Error ? error.message : '복용약을 불러오지 못했어요.'
+  } finally {
+    if (!controller.signal.aborted) medicationLoading.value = false
+  }
+})
 
 onMounted(loadProfiles)
 onUnmounted(() => request.abort())
@@ -119,8 +182,59 @@ onUnmounted(() => request.abort())
     <section class="today-card">
       <div><p class="eyebrow">오늘의 복약 일정</p><h2>{{ selectedName ? `${selectedName}님의 다음 알림` : '다음 알림' }}</h2><p>{{ currentMedication ? `${currentMedication.name} · ${currentMedication.schedule}` : '예정된 복약 일정이 없어요' }}</p></div><button class="btn btn--accent" :disabled="!currentMedication" @click="taken = !taken">{{ taken ? '복용 기록 완료' : '복용했어요' }}</button>
     </section>
-    <section class="medication-section"><div class="section-heading"><h2 class="section-title">복용 중인 약</h2><RouterLink class="text-button" to="/reminders">알림 관리</RouterLink></div>
-      <div class="medication-grid"><RouterLink v-for="medicine in profileMedications" :key="medicine.id" :to="`/medications/${medicine.id}`" class="medication-card panel"><span class="pill"><IconPill /></span><div><h3>{{ medicine.name }}</h3><p>{{ medicine.schedule }}</p><small>사용자 보유 약 유통기한 {{ medicine.expiresOn }}</small></div><span :class="['active-label',{off:!medicine.active}]">{{ medicine.active?'알림 켜짐':'알림 꺼짐' }}</span></RouterLink></div>
+    <section class="medication-section">
+      <div class="section-heading"><h2 class="section-title">등록한 복용약</h2><RouterLink class="text-button" to="/reminders">알림 관리</RouterLink></div>
+      <p v-if="deletionError" class="family-error" role="alert">{{ deletionError }}</p>
+      <p v-if="medicationLoading" role="status">복용약을 불러오는 중이에요.</p>
+      <div v-if="medicationError" class="profile-list-error">
+        <p role="alert">{{ medicationError }}</p>
+        <button class="btn btn--secondary" type="button" @click="medicationRetry++">다시 불러오기</button>
+      </div>
+      <p v-if="selectedProfile && !profileMedications.length && !medicationLoading && !medicationError">등록한 복용약이 없어요.</p>
+      <div v-if="profileMedications.length" class="medication-grid">
+        <article
+          v-for="medicine in profileMedications"
+          :key="medicine.medicationId"
+          class="medication-card panel"
+          :class="{ 'medication-card--ended': hasMedicationEnded(medicine.endedOn) }"
+        >
+          <div class="medication-card-row">
+            <button
+              class="medication-summary"
+              type="button"
+              :aria-expanded="expandedMedicationIds.has(medicine.medicationId)"
+              :aria-controls="`medication-details-${medicine.medicationId}`"
+              @click="toggleMedication(medicine.medicationId)"
+            >
+              <MedicationImage
+                :key="medicine.imageUrl ?? undefined"
+                :image-url="medicine.imageUrl ?? null"
+                :name="medicine.drugName || medicine.enteredName || '복용약'"
+              />
+              <span class="medication-summary-text">
+                <strong>{{ medicine.drugName || medicine.enteredName }}</strong>
+                <span v-if="hasMedicationEnded(medicine.endedOn)" class="medication-ended-badge">복용 종료</span>
+                <span v-else>{{ medicine.endedOn === null ? '장기 복용' : `복용 종료 예정일 ${medicine.endedOn}` }}</span>
+              </span>
+              <span class="medication-chevron" aria-hidden="true"></span>
+            </button>
+            <button class="btn btn--secondary medication-delete" type="button" :disabled="deletingId !== null || medicationLoading" @click="removeMedication(medicine)">
+              {{ deletingId === medicine.medicationId ? '삭제 중…' : '삭제' }}
+            </button>
+          </div>
+          <div v-show="expandedMedicationIds.has(medicine.medicationId)" :id="`medication-details-${medicine.medicationId}`" class="medication-details">
+            <dl>
+              <div><dt>복약 대상</dt><dd>{{ selectedName }}</dd></div>
+              <div><dt>등록 방식</dt><dd>{{ medicine.drugId == null ? '직접 입력' : '공식 품목' }}</dd></div>
+              <div><dt>복용 시작일</dt><dd>{{ medicine.startedOn }}</dd></div>
+              <div><dt>{{ hasMedicationEnded(medicine.endedOn) ? '복용 종료일' : '복용 종료 예정일' }}</dt><dd>{{ medicine.endedOn ?? '장기 복용' }}</dd></div>
+              <div><dt>처방 일수</dt><dd>{{ medicine.prescribedDays == null ? '미입력' : `${medicine.prescribedDays}일` }}</dd></div>
+              <div><dt>보유 약 유통기한</dt><dd>{{ medicine.expiresOn ?? '미입력' }}</dd></div>
+            </dl>
+            <RouterLink class="btn btn--secondary" :to="{ name: 'medication-edit', params: { id: medicine.medicationId } }">수정</RouterLink>
+          </div>
+        </article>
+      </div>
     </section>
     <section class="license-note panel"><strong>허가 자료의 사용기간과 보유 약의 유통기한은 달라요</strong><p>제품 허가 자료는 공식 품목 정보에서, 실제 보유 제품의 유통기한은 포장에 표시된 날짜로 관리합니다.</p></section>
     <div v-if="reminderOpen" class="modal-backdrop" @click.self="reminderOpen=false"><section class="reminder-modal" role="dialog" aria-modal="true" aria-labelledby="reminder-title"><button class="close" @click="reminderOpen=false">닫기</button><p class="eyebrow">복약 알림</p><h2 id="reminder-title">알림 시간과 대상을 정하세요</h2><div class="field"><label>복용 대상</label><select v-model="selectedProfileId" class="select"><option v-for="profile in profiles" :key="profile.profileId" :value="profile.profileId">{{ profileLabel(profile) }}</option></select></div><div class="field"><label>알림 시각</label><input class="input" type="time" value="20:00" /></div><div class="weekdays"><button v-for="day in ['월','화','수','목','금','토','일']" :key="day">{{ day }}</button></div><button class="btn btn--wide" @click="reminderOpen=false">알림 저장</button></section></div>
@@ -138,8 +252,26 @@ onUnmounted(() => request.abort())
 .today-card { display:flex; align-items:center; justify-content:space-between; gap:24px; padding:28px; border-radius:18px; background:var(--brand); color:white; }.today-card h2 { margin-bottom:8px; }.today-card p { margin:0; color:#dccfbe; }
 .btn--accent:hover { background:#f6d788; color:#30221c; }.btn--accent:disabled { background:var(--disabled); color:var(--muted); }
 .medication-section { margin-top:40px; }.text-button { border:0; background:transparent; font-weight:700; text-decoration:underline; }
-.medication-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; }.medication-card { display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:16px; }.medication-card h3 { margin:0 0 4px; }.medication-card p { margin:0; color:var(--muted); }.medication-card small { color:var(--muted); overflow-wrap:anywhere; }.pill { display:grid; width:52px; height:52px; place-items:center; border-radius:12px; background:var(--tinted); font-size:25px; }.pill svg { width:34px; height:34px; }.active-label { color:var(--success-text); font-size:12px; font-weight:700; }.active-label.off { color:var(--muted); }
+.medication-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); align-items:start; gap:12px; }
+.medication-card { padding:12px; }
+.medication-card--ended { background:#f2f0eb; border-color:#d6d0c6; }
+.medication-card--ended .medication-summary:hover { background:#eae6de; }
+.medication-card--ended .medication-image { filter:grayscale(1); }
+.medication-card-row { display:flex; align-items:center; gap:12px; }
+.medication-summary { display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:12px; flex:1; min-width:0; padding:4px; border:0; border-radius:8px; background:transparent; text-align:left; }
+.medication-summary:hover { background:var(--tinted); }
+.medication-summary-text { display:grid; gap:2px; overflow-wrap:anywhere; }
+.medication-summary-text strong { font-size:16px; }
+.medication-summary-text > span { color:var(--muted); font-size:13px; }
+.medication-summary-text .medication-ended-badge { justify-self:start; padding:2px 8px; border-radius:999px; background:#e6e1d8; color:#50483f; font-size:12px; font-weight:700; }
+.medication-chevron { width:8px; height:8px; margin:0 6px; border-right:1.5px solid currentColor; border-bottom:1.5px solid currentColor; transform:translateY(-2px) rotate(45deg); }
+.medication-summary[aria-expanded='true'] .medication-chevron { transform:translateY(2px) rotate(225deg); }
+.medication-delete { min-height:40px; padding:0 12px; white-space:nowrap; }
+.medication-details { margin:10px 4px 4px; padding-top:12px; border-top:1px solid var(--border); }
+.medication-details dl { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin:0 0 12px; }
+.medication-details dt { color:var(--muted); font-size:13px; }
+.medication-details dd { margin:2px 0 0; font-size:14px; overflow-wrap:anywhere; }
 .license-note { margin-top:24px; border-left:4px solid var(--accent); }.license-note p { margin:5px 0 0; color:var(--muted); }
 .modal-backdrop { position:fixed; z-index:80; inset:0; display:grid; place-items:center; padding:20px; background:rgb(48 34 28 / 55%); }.reminder-modal { width:min(480px,100%); padding:28px; border-radius:22px; background:var(--raised); box-shadow:var(--shadow); }.reminder-modal h2 { margin-bottom:24px; }.reminder-modal .field { margin-top:14px; }.close { float:right; border:0; background:transparent; font-weight:700; }.weekdays { display:grid; grid-template-columns:repeat(7,1fr); gap:6px; margin:18px 0; }.weekdays button { aspect-ratio:1; border:1px solid var(--border); border-radius:8px; background:var(--tinted); }
-@media (max-width:720px) { .title-row { align-items:start; flex-direction:column; }.medication-grid { grid-template-columns:1fr; }.today-card { align-items:stretch; flex-direction:column; }.medication-card { grid-template-columns:auto 1fr; }.active-label { grid-column:2; } }
+@media (max-width:720px) { .title-row { align-items:start; flex-direction:column; }.medication-grid { grid-template-columns:1fr; }.today-card { align-items:stretch; flex-direction:column; } }
 </style>

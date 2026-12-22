@@ -64,14 +64,16 @@ export interface MedicationProfileSummary {
   relationship: 'SELF' | FamilyRelationship
 }
 export interface UserMedicationSummary {
-  id: number
+  medicationId: number
   profileId: number
-  drugProductId?: number
-  displayName: string
+  drugId: number | null
+  drugName: string | null
+  enteredName: string | null
+  imageUrl: string | null
   startedOn: string
-  endedOn?: string
-  prescribedDays?: number
-  expiresOn?: string
+  endedOn: string | null
+  prescribedDays: number | null
+  expiresOn: string | null
   status: MedicationStatus
 }
 export interface ReminderSummary {
