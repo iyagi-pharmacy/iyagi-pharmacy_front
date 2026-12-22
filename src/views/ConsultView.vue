@@ -34,6 +34,7 @@ const mode = ref<ConsultationType>('symptom')
 const currentId = ref('')
 type ChatMessage = ConsultationMessage & {
   hasPhoto?: boolean
+  selectedProductId?: number | null
   replyErrorCode?: string | null
   messageId?: number
   jobId?: number
@@ -101,13 +102,25 @@ const photoTypes: Record<string, string> = {
 
 // 완료된 업로드와 전송 키를 보관해 접수 응답이 끊겨도 같은 사진을 중복 접수하지 않는다.
 let uploadedPhotoId: number | undefined
-let photoSubmission: { text: string; clientMessageId: string } | undefined
+let photoSubmission: { selectedProductId?: number; text: string; clientMessageId: string } | undefined
 const selectedMime = computed(() => {
   const file = selectedPhoto.value
   return file?.type || photoTypes[file?.name.split('.').pop()?.toLowerCase() ?? ''] || ''
 })
 // 방 생성이나 업로드 완료만으로는 첫 사진을 보낸 것이 아니다. 접수된 사용자 메시지만 확인한다.
 const hasAcceptedPhoto = computed(() => messages.value.some(row => row.from === 'user' && row.hasPhoto))
+// 응답 순서와 관계없이 마지막으로 접수된 사진에 연결된 카드만 선택할 수 있다.
+const recentMessages = computed(() => messages.value.slice().reverse())
+const latestPhotoJob = computed(() => {
+  const photo = recentMessages.value.find(row => row.from === 'user' && row.hasPhoto)
+  return photo?.jobId ?? photo?.messageId
+})
+const selectedProduct = computed(() => {
+  const last = recentMessages.value.find(row => row.from === 'user' && (row.hasPhoto || row.selectedProductId))
+  if (!last?.selectedProductId || !latestPhotoJob.value) return
+  return displayedMessages.value.find(row => row.from === 'ai' && row.jobId === latestPhotoJob.value)
+    ?.cards?.find(card => card.productId === last.selectedProductId)
+})
 const canSendPhotoMessage = computed(() =>
   Boolean(selectedPhoto.value || (hasAcceptedPhoto.value && input.value.trim())),
 )
@@ -120,6 +133,11 @@ watch(selectedPhoto, (file, _, onCleanup) => {
 })
 
 const currentRoom = ref<ConversationSummary>()
+const renamedTitles = new Map<number, string>()
+function onRenamed(id: number, title: string) {
+  renamedTitles.set(id, title)
+  if (currentRoom.value?.conversationId === id) currentRoom.value = { ...currentRoom.value, title }
+}
 // 새 방을 만들었을 때만 목록을 다시 조회한다. 기존 방 사이의 이동은 목록을 유지한다.
 const lastCreatedRoomId = ref('')
 const messageList = ref<HTMLElement | null>(null)
@@ -162,6 +180,7 @@ type ConversationDetail = Awaited<ReturnType<typeof fetchConversationDetail>>
 function displayHistory(detail: ConversationDetail) {
   currentRoom.value = {
     conversationId: detail.conversationId,
+    title: renamedTitles.get(detail.conversationId) ?? detail.title,
     mode: detail.mode,
     updatedAt: detail.updatedAt,
   }
@@ -175,6 +194,7 @@ function displayHistory(detail: ConversationDetail) {
     saved.set(message.messageId, {
       messageId: message.messageId,
       hasPhoto: Boolean(message.attachments?.length || saved.get(message.messageId)?.hasPhoto),
+      selectedProductId: message.selectedProductId,
       replyErrorCode: message.replyErrorCode,
       jobId: message.jobId ?? undefined,
       from: message.role === 'USER' ? 'user' : 'ai',
@@ -242,6 +262,7 @@ watch(currentId, (id, _, onCleanup) => {
 
   // 연결 전이나 재연결 도중에 완료된 답변도 최신 이력에서 복원한다.
   refreshCurrentRoom = refresh
+  stream.addEventListener('title', () => void refresh())
   stream.addEventListener('open', () => {
     disconnected = false
     void refresh()
@@ -401,13 +422,14 @@ const openPhotoPicker = async () => {
   document.getElementById('consult-photo')?.click()
 }
 
-const send = async () => {
+const send = async (selectedProductId?: number) => {
   if (roomUnavailable.value || creating.value || answering.value || !hasSelectedType.value) return
 
-  const text = input.value.trim()
+  const text = selectedProductId ? '' : input.value.trim()
   const photo = selectedPhoto.value
   const isPhotoMode = mode.value === 'photo'
-  if (isPhotoMode && !canSendPhotoMessage.value) return
+  if (selectedProductId && (!isPhotoMode || photo || !hasAcceptedPhoto.value)) return
+  if (isPhotoMode && !selectedProductId && !canSendPhotoMessage.value) return
   if (mode.value !== 'photo' && !text) return
 
   // 입력 검증을 통과한 첫 전송에서만 서버 방을 만든다.
@@ -446,12 +468,12 @@ const send = async () => {
         if (controller.signal.aborted) return
         uploadedPhotoId = fileId
       }
-      if (isPhotoMode && photoSubmission?.text !== text) {
-        photoSubmission = { text, clientMessageId: crypto.randomUUID() }
+      if (isPhotoMode && (photoSubmission?.text !== text || photoSubmission?.selectedProductId !== selectedProductId)) {
+        photoSubmission = { text, selectedProductId, clientMessageId: crypto.randomUUID() }
       }
       const result = await sendConsultationMessage(
         id,
-        isPhotoMode ? { mode: 'PHOTO', fileId: uploadedPhotoId } : { mode: 'SYMPTOM' },
+        isPhotoMode ? { mode: 'PHOTO', fileId: uploadedPhotoId, selectedProductId } : { mode: 'SYMPTOM' },
         text,
         photoSubmission?.clientMessageId ?? crypto.randomUUID(),
         controller.signal,
@@ -462,14 +484,14 @@ const send = async () => {
       const accepted = result.message
       const existing = messages.value.find(item => item.messageId === accepted.messageId)
       if (!existing) {
-        messages.value.push({ messageId: accepted.messageId, from: 'user', text: accepted.text, hasPhoto: !!photo })
+        messages.value.push({ messageId: accepted.messageId, from: 'user', jobId: result.jobId, text: accepted.text, hasPhoto: !!photo, selectedProductId })
       } else if (photo) {
         existing.hasPhoto = true
       }
       const reply = jobs.value.get(result.jobId) ?? newReply(result.jobId)
       reply.questionId = accepted.messageId
       jobs.value.set(result.jobId, reply)
-      input.value = ''
+      if (!selectedProductId) input.value = ''
       if (isPhotoMode) onPhoto(null)
       void refreshCurrentRoom?.()
     } catch (error) {
@@ -525,7 +547,7 @@ const send = async () => {
       <div class="history">
         <strong>이전 대화</strong>
 
-        <ConversationList :key="lastCreatedRoomId" compact :current-room="currentRoom" />
+        <ConversationList :key="lastCreatedRoomId" compact :current-room="currentRoom" @renamed="onRenamed" />
 
         <RouterLink to="/consult/history">전체 대화 보기</RouterLink>
       </div>
@@ -553,9 +575,10 @@ const send = async () => {
         <div>
           <p v-if="hasSelectedType" class="eyebrow">대화가 이어서 저장돼요</p>
           <h2>
-            {{ hasSelectedType ? title : '상담 유형을 선택해 주세요'
-            }}<template v-if="selectedServerId"> #{{ selectedServerId }}</template>
+            {{ currentRoom?.title || (hasSelectedType ? title : '상담 유형을 선택해 주세요') }}
+            <template v-if="selectedServerId && !currentRoom?.title">#{{ selectedServerId }}</template>
           </h2>
+          <p v-if="selectedProduct" class="selected-drug" role="status">상담 중인 약 · {{ selectedProduct.title }}</p>
         </div>
         <span v-if="hasSelectedType && !detailError" class="online">AI 상담 중</span>
       </header>
@@ -581,7 +604,7 @@ const send = async () => {
           <div v-if="createError" role="alert">
             {{ createError }}
             <!-- 생성에 실패하면 입력창에 남은 질문으로 다시 시도한다. -->
-            <button type="button" @click="send">다시 시도</button>
+            <button type="button" @click="send(photoSubmission?.selectedProductId)">다시 시도</button>
           </div>
           <fieldset v-if="mode === 'photo'" class="photo-request" :disabled="creating">
             <strong>{{ hasAcceptedPhoto ? '약 사진 추가' : '약 사진을 올려주세요' }}</strong>
@@ -617,6 +640,14 @@ const send = async () => {
                 >{{ card.sourceName || '출처 확인' }}</a
               >
               <span v-else-if="card.sourceName">{{ card.sourceName }}</span>
+              <button
+                v-if="mode === 'photo' && latestPhotoJob && item.jobId === latestPhotoJob && card.productId && Number.isSafeInteger(card.productId) && card.productId > 0"
+                type="button"
+                class="choose-drug"
+                :aria-pressed="selectedProduct?.productId === card.productId"
+                :disabled="creating || answering || roomUnavailable || !!selectedPhoto || selectedProduct?.productId === card.productId"
+                @click="send(card.productId)"
+              >{{ selectedProduct?.productId === card.productId ? '선택한 약' : '이 약으로 상담하기' }}</button>
               <RouterLink
                 v-if="card.productId && Number.isSafeInteger(card.productId) && card.productId > 0"
                 :to="{ path: '/drugs/' + card.productId, query: { conversationId: currentId } }"
@@ -646,7 +677,7 @@ const send = async () => {
           </article>
         </div>
       </div>
-      <form v-if="hasSelectedType" class="chat-input" @submit.prevent="send">
+      <form v-if="hasSelectedType" class="chat-input" @submit.prevent="send()">
         <button
           type="button"
           aria-label="사진 첨부"
@@ -827,6 +858,24 @@ const send = async () => {
 .result-card > span {
   color: var(--muted);
   font-size: 13px;
+}
+h2 { overflow-wrap: anywhere; }
+.selected-drug {
+  color: var(--brand);
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.choose-drug {
+  padding: 10px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--brand);
+  background: var(--brand);
+  color: white;
+  font-weight: 700;
+}
+.choose-drug[aria-pressed='true'] {
+  background: var(--tinted);
+  color: var(--brand);
 }
 .result-card dl {
   display: grid;

@@ -685,3 +685,79 @@ it('사진 첨부 이력이 있는 방에서만 재진입 후 텍스트 후속 �
   expect(view.get('.send').attributes('disabled')).toBeDefined()
   view.unmount()
 })
+
+it('최근 사진의 후보를 선택하고 작성 중인 질문과 재진입 시 선택을 유지한다', async () => {
+  const requests: Record<string, unknown>[] = []
+  vi.stubGlobal('fetch', vi.fn(async (url: string, options: RequestInit = {}) => {
+    if (url === '/api/auth/csrf') return csrfResponse()
+    if (url.endsWith('/messages')) {
+      requests.push(JSON.parse(String(options.body)))
+      return acceptedMessageResponse(3, '이 약의 기본 정보를 알려주세요.')
+    }
+    return Response.json({
+      conversationId: 12, mode: 'PHOTO',
+      messages: [
+        { role: 'USER', messageId: 1, jobId: 1, text: '사진', attachments: [{ fileName: '사진' }] },
+        { role: 'ASSISTANT', messageId: 2, jobId: 1, text: '후보' },
+        ...(requests.length ? [
+          { role: 'USER', messageId: 3, jobId: 3, text: '기본 정보', selectedProductId: 22 },
+          { role: 'ASSISTANT', messageId: 4, jobId: 3, text: '공식 설명' },
+        ] : []),
+      ],
+      results: [{ messageId: 2, productId: 22, title: '품목22', description: '노랑' }],
+    })
+  }))
+  const path = '/consult?conversationId=12'
+  const { view } = await openConsult(path)
+  await view.get('#consult-message').setValue('이 약의 주의사항은?')
+  await view.get('.choose-drug').trigger('click')
+  await flushPromises()
+  expect(requests).toEqual([{ mode: 'PHOTO', selectedProductId: 22, text: '', clientMessageId: expect.any(String) }])
+  expect(view.get('.selected-drug').text()).toContain('품목22')
+  expect((view.get('#consult-message').element as HTMLInputElement).value).toBe('이 약의 주의사항은?')
+  view.unmount()
+  const restored = await openConsult(path)
+  expect(restored.view.get('.choose-drug').attributes('aria-pressed')).toBe('true')
+  restored.view.unmount()
+})
+
+it('자동 제목을 갱신하고 목록에서 취소 및 이름 변경을 처리한다', async () => {
+  let title = '처음 제목'
+  const writes: string[] = []
+  vi.stubGlobal('fetch', vi.fn(async (url: string | URL, options: RequestInit = {}) => {
+    const path = new URL(url, window.location.origin).pathname
+    if (path === '/api/auth/csrf') return csrfResponse()
+    if (path.endsWith('/12/title') && options.method === 'PATCH') {
+      title = JSON.parse(String(options.body)).title
+      writes.push(title)
+      return Response.json({ title })
+    }
+    const room = { conversationId: 12, mode: 'PHOTO', updatedAt: '2026-12-21T10:00:00Z', title }
+    if (path.endsWith('/12')) return Response.json({ ...room, messages: [], results: [] })
+    return Response.json({ items: [room], nextCursor: null })
+  }))
+  const { view } = await openConsult('/consult?conversationId=12', true)
+  title = '약 사진 식별'
+  TestEventSource.connections[0]!.dispatchEvent(new MessageEvent('title'))
+  await flushPromises()
+  expect(view.get('h2').text()).toBe(title)
+  expect(view.get('.conversation-row strong').text()).toBe(title)
+  const edit = async () => {
+    await view.get('.actions button').trigger('click')
+    await view.get('.rename-action').trigger('click')
+  }
+  await edit()
+  await view.get('.rename input').trigger('keydown', { key: 'Escape' })
+  expect(writes).toEqual([])
+  await edit()
+  await view.get('.rename input').setValue('  ')
+  await view.get('.rename').trigger('submit')
+  expect(view.get('.rename [role="alert"]').text()).toContain('50자')
+  await view.get('.rename input').setValue('  내 약 정보  ')
+  await view.get('.rename').trigger('submit')
+  await flushPromises()
+  expect(writes).toEqual(['내 약 정보'])
+  expect(view.get('h2').text()).toBe('내 약 정보')
+  expect(view.get('.conversation-row strong').text()).toBe('내 약 정보')
+  view.unmount()
+})

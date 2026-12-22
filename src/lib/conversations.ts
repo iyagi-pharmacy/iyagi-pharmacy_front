@@ -37,7 +37,21 @@ export async function createConversation(mode: 'SYMPTOM' | 'PHOTO', signal: Abor
   return String(conversationId)
 }
 
+export async function renameConversation(id: number, title: string, signal: AbortSignal) {
+  const token = await fetchCsrfToken(signal)
+  const response = await fetch(`/api/v1/ai/conversations/${id}/title`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', 'X-XSRF-TOKEN': token },
+    credentials: 'include',
+    body: JSON.stringify({ title }),
+    signal,
+  })
+  if (!response.ok) throw new Error('제목을 저장하지 못했어요.')
+  return ((await response.json()) as { title: string }).title
+}
+
 export interface ConversationSummary {
+  title?: string | null
   conversationId: number
   mode: string
   updatedAt: string // JSON에서는 날짜가 문자열로 전달된다.
@@ -69,7 +83,6 @@ export async function fetchConversations(
 
   // 빈 items도 정상 응답이다. 화면에서 ‘이전 대화가 없어요’를 표시할 때 사용한다.
   const data = (await response.json()) as ConversationListResponse
-  console.log('이전 상담 목록 응답', data) // 브라우저 콘솔에서 items와 nextCursor를 확인합니다.
 
   return data
 }
@@ -77,6 +90,7 @@ export async function fetchConversations(
 // 상담방의 상세 조회 함수
 interface ConversationDetail extends ConversationSummary {
   messages: {
+    selectedProductId?: number | null
     replyErrorCode?: string | null
     jobId?: number | null
     messageId: number
@@ -159,7 +173,7 @@ export async function uploadConsultationPhoto(file: File, mimeType: string, sign
   return fileId
 }
 
-type ConsultationRequest = { mode: 'SYMPTOM' } | { mode: 'PHOTO'; fileId?: number }
+type ConsultationRequest = { mode: 'SYMPTOM' } | { mode: 'PHOTO'; fileId?: number; selectedProductId?: number }
 
 export async function sendConsultationMessage(
   conversationId: string,
