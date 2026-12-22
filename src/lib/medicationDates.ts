@@ -5,11 +5,14 @@ const koreanDate = new Intl.DateTimeFormat('en', {
   day: '2-digit',
 })
 
-export function hasMedicationEnded(endedOn: string | null, now = new Date()) {
-  if (!endedOn) return false
+export function koreanDateString(now = new Date()) {
   const parts = koreanDate.formatToParts(now)
   const year = parts.find(({ type }) => type === 'year')?.value
   const month = parts.find(({ type }) => type === 'month')?.value
   const day = parts.find(({ type }) => type === 'day')?.value
-  return endedOn < `${year}-${month}-${day}`
+  return `${year}-${month}-${day}`
+}
+
+export function hasMedicationEnded(endedOn: string | null, now = new Date()) {
+  return !!endedOn && endedOn < koreanDateString(now)
 }

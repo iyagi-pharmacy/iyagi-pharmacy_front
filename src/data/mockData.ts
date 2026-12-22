@@ -43,5 +43,3 @@ export const chatMessages = reactive<Record<string, { mine: boolean; text: strin
   'DL-1202': [{ mine: false, text: '안녕하세요, 온누리약국입니다. 처방전 확인 후 예약을 확정했습니다.' }, { mine: true, text: '감사합니다. 예정 시간에 방문할게요.' }],
   'DL-1203': [{ mine: false, text: '안녕하세요, 한빛약국입니다. 처방전을 확인하고 있어요.' }],
 })
-
-export const takenRecords = reactive<Record<string, boolean>>({})

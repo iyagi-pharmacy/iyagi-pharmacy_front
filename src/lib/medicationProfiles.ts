@@ -1,4 +1,4 @@
-import type { MedicationProfileSummary, FamilyRelationship, UserMedicationSummary, MedicationReminder } from '../types/contracts'
+import type { MedicationProfileSummary, FamilyRelationship, UserMedicationSummary, MedicationReminder, MedicationDose } from '../types/contracts'
 
 const PROFILE_URL = '/api/medication-profiles'
 
@@ -64,6 +64,22 @@ type MedicationInput = (
 }
 
 const medicationsUrl = (profileId: number) => `${PROFILE_URL}/${profileId}/medications`
+
+export async function getNextDose(profileId: number, signal: AbortSignal) {
+  const response = await fetch(`${PROFILE_URL}/${profileId}/doses/next`, { credentials: 'include', signal })
+  const data = await readData<{ next: MedicationDose | null }>(response, 200, '복약 일정을 불러오지 못했어요.')
+  return data.next
+}
+
+export async function markDoseTaken(profileId: number, dose: MedicationDose, signal: AbortSignal) {
+  const url = `${PROFILE_URL}/${profileId}/doses/${dose.reminderId}/taken`
+  const response = await writeWithCsrf('PUT', url, { scheduledAt: dose.scheduledAt }, signal)
+  if (response.status === 204) return
+  if (response.status === 400 || response.status === 404) {
+    throw new MedicationApiError('일정이 변경되었거나 시간이 지났어요.', 'STALE_DOSE')
+  }
+  throw new MedicationApiError('복용 기록을 저장하지 못했어요. 다시 시도해 주세요.')
+}
 
 export async function getProfileMedications(profileId: number, signal: AbortSignal) {
   const response = await fetch(medicationsUrl(profileId), { credentials: 'include', signal })
