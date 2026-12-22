@@ -15,7 +15,7 @@ async function fetchCsrfToken(signal: AbortSignal): Promise<string> {
   return token
 }
 
-export async function createSymptomConversation(signal: AbortSignal): Promise<string> {
+export async function createConversation(mode: 'SYMPTOM' | 'PHOTO', signal: AbortSignal): Promise<string> {
   // 세션 쿠키와 함께 발급받은 CSRF 토큰을 상태 변경 요청에 전달한다.
   const token = await fetchCsrfToken(signal)
   if (typeof token !== 'string' || !token) throw new Error('보안 정보를 확인할 수 없어요.')
@@ -24,7 +24,7 @@ export async function createSymptomConversation(signal: AbortSignal): Promise<st
     method: 'POST',
     credentials: 'include',
     headers: { 'Content-Type': 'application/json', 'X-XSRF-TOKEN': token },
-    body: JSON.stringify({ mode: 'SYMPTOM' }),
+    body: JSON.stringify({ mode }),
     signal,
   })
   if (response.status === 401) throw new Error('로그인 후 상담을 시작해 주세요.')
@@ -37,7 +37,21 @@ export async function createSymptomConversation(signal: AbortSignal): Promise<st
   return String(conversationId)
 }
 
+export async function renameConversation(id: number, title: string, signal: AbortSignal) {
+  const token = await fetchCsrfToken(signal)
+  const response = await fetch(`/api/v1/ai/conversations/${id}/title`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', 'X-XSRF-TOKEN': token },
+    credentials: 'include',
+    body: JSON.stringify({ title }),
+    signal,
+  })
+  if (!response.ok) throw new Error('제목을 저장하지 못했어요.')
+  return ((await response.json()) as { title: string }).title
+}
+
 export interface ConversationSummary {
+  title?: string | null
   conversationId: number
   mode: string
   updatedAt: string // JSON에서는 날짜가 문자열로 전달된다.
@@ -69,7 +83,6 @@ export async function fetchConversations(
 
   // 빈 items도 정상 응답이다. 화면에서 ‘이전 대화가 없어요’를 표시할 때 사용한다.
   const data = (await response.json()) as ConversationListResponse
-  console.log('이전 상담 목록 응답', data) // 브라우저 콘솔에서 items와 nextCursor를 확인합니다.
 
   return data
 }
@@ -77,6 +90,7 @@ export async function fetchConversations(
 // 상담방의 상세 조회 함수
 interface ConversationDetail extends ConversationSummary {
   messages: {
+    selectedProductId?: number | null
     replyErrorCode?: string | null
     jobId?: number | null
     messageId: number
@@ -86,6 +100,7 @@ interface ConversationDetail extends ConversationSummary {
     attachments: { fileName: string }[]
   }[]
   results: {
+    matchedClues?: { field: string; value: string }[] | null
     productId?: number | null
     messageId: number
     title: string
@@ -126,9 +141,44 @@ export async function fetchConversationDetail(
   return (await response.json()) as ConversationDetail
 }
 
-// 상담방에 증상 메시지를 전송한다. 서버는 메시지를 수신하면 비동기적으로 AI 답변을 생성한다.
-export async function sendSymptomMessage(
+// 파일 등록 → 서명된 URL로 원본 전송 → 검증 완료 순서가 끝난 파일만 상담에 첨부한다.
+export async function uploadConsultationPhoto(file: File, mimeType: string, signal: AbortSignal): Promise<number> {
+  const token = await fetchCsrfToken(signal)
+  const options = { credentials: 'include', signal } as const
+  const headers = { 'X-XSRF-TOKEN': token }
+  const ticket = await fetch('/api/v1/files/upload-requests', {
+    ...options, method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ purpose: 'AI_CONSULTATION_PHOTO', mimeType, sizeBytes: file.size }),
+  })
+  if (!ticket.ok) throw new Error('사진 업로드를 시작하지 못했어요.')
+  const { fileId, uploadUrl } = await ticket.json()
+  if (!Number.isSafeInteger(fileId) || fileId <= 0 || typeof uploadUrl !== 'string') {
+    throw new Error('사진 업로드 정보를 확인할 수 없어요.')
+  }
+  const url = new URL(uploadUrl, window.location.origin)
+  if (url.origin !== window.location.origin || url.pathname !== `/api/v1/files/${fileId}/content`) {
+    throw new Error('사진 업로드 주소를 확인할 수 없어요.')
+  }
+  const uploaded = await fetch(url, {
+    ...options, method: 'PUT', headers: { ...headers, 'Content-Type': mimeType }, body: file,
+  })
+  if (!uploaded.ok) throw new Error('사진을 업로드하지 못했어요. 파일을 확인해 주세요.')
+  const completed = await fetch(`/api/v1/files/${fileId}/complete`, {
+    ...options, method: 'POST', headers,
+  })
+  if (!completed.ok) throw new Error('사진 업로드 완료를 확인하지 못했어요.')
+  const result = await completed.json()
+  if (result.fileId !== fileId || result.status !== 'VERIFIED') {
+    throw new Error('사진 검증이 완료되지 않았어요.')
+  }
+  return fileId
+}
+
+type ConsultationRequest = { mode: 'SYMPTOM' } | { mode: 'PHOTO'; fileId?: number; selectedProductId?: number }
+
+export async function sendConsultationMessage(
   conversationId: string,
+  request: ConsultationRequest,
   text: string,
   clientMessageId: string, // 클라이언트에서 생성한 메시지 ID
   signal: AbortSignal, // 요청 취소를 위한 AbortSignal
@@ -146,7 +196,7 @@ export async function sendSymptomMessage(
         'X-XSRF-TOKEN': token,
       },
       body: JSON.stringify({
-        mode: 'SYMPTOM',
+        ...request,
         text,
         clientMessageId,
       }),

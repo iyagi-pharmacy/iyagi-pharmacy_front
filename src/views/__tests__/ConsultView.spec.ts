@@ -1,7 +1,8 @@
 import { flushPromises, mount } from '@vue/test-utils'
-import { createMemoryHistory, createRouter } from 'vue-router'
+import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import ConsultView from '../ConsultView.vue'
+import DrugDetailView from '../DrugDetailView.vue'
 
 class TestEventSource extends EventTarget {
   static connections: TestEventSource[] = []
@@ -336,6 +337,8 @@ it('두 질문의 조각과 카드를 해당 답변에 표시하고 재진입하
     history.push(['USER', question, jobId], ['ASSISTANT', answer, jobId])
     emitReply(stream, 'done', jobId)
     await flushPromises()
+    expect(view.get('.send').attributes('disabled')).toBeDefined()
+    await view.get('#consult-message').setValue('후속 질문')
     expect(view.get('.send').attributes('disabled')).toBeUndefined()
     expect(view.findAll('.message p').map((row) => row.text())).toEqual(
       history.map(([, text]) => text),
@@ -362,6 +365,8 @@ it('작업 오류는 해당 답변에 표시하고 연결이 끊기면 상세를
   emitReply(stream, 'error', 1, { code: 'AI_JOB_FAILED', message: '요청을 처리하지 못했습니다.' })
   await flushPromises()
   expect(view.get('.message.ai [role="alert"]').text()).toBe('요청을 처리하지 못했습니다.')
+  expect(view.get('.send').attributes('disabled')).toBeDefined()
+  await view.get('#consult-message').setValue('후속 질문')
   expect(view.get('.send').attributes('disabled')).toBeUndefined()
   stream.dispatchEvent(new Event('error'))
   await flushPromises()
@@ -427,6 +432,8 @@ it('방 전환과 뒤로 가기에서 목록·입력창을 유지하고 늦은 �
   expect(view.get('.conversation-row[aria-current="page"]').text()).toContain('#12')
   expect(view.get('.message').text()).toBe('A방 질문')
   expect(view.get('#consult-message').element).toBe(input)
+  expect(view.get('.send').attributes('disabled')).toBeDefined()
+  await view.get('#consult-message').setValue('후속 질문')
   expect(view.get('.send').attributes('disabled')).toBeUndefined()
   expect(
     fetchMock.mock.calls.map(([url]) => new URL(url, window.location.origin).pathname),
@@ -490,6 +497,8 @@ it('세 번째 질문의 완료 이벤트를 놓쳐도 저장된 답변을 복�
     await vi.advanceTimersByTimeAsync(5000)
     await flushPromises()
     expect(view.text()).toContain('셋째 답변')
+    expect(view.get('.send').attributes('disabled')).toBeDefined()
+    await view.get('#consult-message').setValue('후속 질문')
     expect(view.get('.send').attributes('disabled')).toBeUndefined()
     const count = fetchMock.mock.calls.length
     await vi.advanceTimersByTimeAsync(10000)
@@ -507,6 +516,8 @@ it('실패 이벤트를 받지 못해도 방을 다시 열면 저장된 실패 �
   })))
   const { view } = await openConsult('/consult?conversationId=12')
   expect(view.get('.message.ai [role="alert"]').text()).toBe('요청을 처리하지 못했습니다.')
+  expect(view.get('.send').attributes('disabled')).toBeDefined()
+  await view.get('#consult-message').setValue('후속 질문')
   expect(view.get('.send').attributes('disabled')).toBeUndefined()
   view.unmount()
 })
@@ -542,4 +553,355 @@ it('실시간 카드와 복원한 카드에서 품목별 상세 링크와 출처
   await router.push('/consult?conversationId=12')
   await flushPromises()
   checkLinks()
+})
+
+it('허용한 사진만 미리 보고 교체 실패 시 기존 사진을 유지하며 삭제 후 전송을 막는다', async () => {
+  const createPreview = vi.fn((file: File) => 'blob:' + file.name)
+  const revokePreview = vi.fn()
+  vi.stubGlobal('URL', class extends URL {
+    static createObjectURL = createPreview
+    static revokeObjectURL = revokePreview
+  })
+  const { view } = await openConsult('/consult?mode=photo')
+  const picker = view.get('#consult-photo')
+  async function choose(file: File) {
+    Object.defineProperty(picker.element, 'files', { configurable: true, value: [file] })
+    await picker.trigger('change')
+  }
+
+  for (const [name, type] of [
+    ['first.JPG', 'image/jpeg'], ['second.jpeg', 'image/jpeg'],
+    ['third.png', 'image/png'], ['last.webp', 'image/webp'],
+  ] as const) {
+    await choose(new File(['photo'], name, { type }))
+    expect(view.get('.photo-preview').attributes('src')).toBe('blob:' + name)
+  }
+  expect(revokePreview).toHaveBeenCalledTimes(3)
+
+  const oversized = new File([], 'large.png', { type: 'image/png' })
+  Object.defineProperty(oversized, 'size', { value: 10 * 1024 * 1024 + 1 })
+  for (const [file, notice] of [
+    [new File([], 'invalid.gif', { type: 'image/gif' }), '형식'],
+    [new File([], 'invalid.png', { type: 'image/gif' }), '형식'],
+    [oversized, '10MB'],
+  ] as const) {
+    await choose(file)
+    expect(view.get('[role="alert"]').text()).toContain(notice)
+    expect(view.get('.photo-preview').attributes('src')).toBe('blob:last.webp')
+    expect(view.get('.file-copy strong').text()).toBe('last.webp')
+  }
+  expect(view.get('.send').attributes('disabled')).toBeUndefined()
+  await view.get('button[aria-label="last.webp 삭제"]').trigger('click')
+  expect(view.find('.photo-preview').exists()).toBe(false)
+  expect(view.find('[role="alert"]').exists()).toBe(false)
+  expect(view.get('.send').attributes('disabled')).toBeDefined()
+  expect(revokePreview).toHaveBeenCalledWith('blob:last.webp')
+  view.unmount()
+})
+
+it.each([['pill.JPG', 'image/jpeg'], ['pill.webp', 'image/webp']])('%s 사진 접수 실패 후 같은 전송 키로 재시도하고 텍스트 질문을 이어간다', async (name, mimeType) => {
+  vi.stubGlobal('URL', class extends URL {
+    static createObjectURL = () => 'blob:photo'
+    static revokeObjectURL = vi.fn()
+  })
+  const file = new File(['image'], name, { type: mimeType })
+  const messages: Record<string, unknown>[] = []
+  const requests: string[] = []
+  const fetchMock = vi.fn(async (url: string | URL, options: RequestInit = {}) => {
+    const path = String(url).replace(window.location.origin, '')
+    if (path === '/api/auth/csrf') return csrfResponse()
+    requests.push(path)
+    if (path === '/api/v1/ai/conversations') {
+      expect(JSON.parse(String(options.body))).toEqual({ mode: 'PHOTO' })
+      return Response.json({ conversationId: 12 })
+    }
+    if (path === '/api/v1/files/upload-requests') {
+      expect(JSON.parse(String(options.body))).toEqual({
+        purpose: 'AI_CONSULTATION_PHOTO', mimeType, sizeBytes: file.size,
+      })
+      return Response.json({ fileId: 25, uploadUrl: '/api/v1/files/25/content?signature=test' })
+    }
+    if (path === '/api/v1/files/25/content?signature=test') {
+      expect(options.method).toBe('PUT')
+      expect(options.body).toBe(file)
+      return new Response(null, { status: 204 })
+    }
+    if (path === '/api/v1/files/25/complete') return Response.json({ fileId: 25, status: 'VERIFIED' })
+    if (path === '/api/v1/ai/conversations/12/messages') {
+      messages.push(JSON.parse(String(options.body)))
+      if (messages.length === 1) throw new TypeError('connection lost')
+      return acceptedMessageResponse(messages.length - 1, '사진 속 의약품 후보를 찾아주세요.')
+    }
+    return historyResponse(12, [])
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  const { view, router } = await openConsult('/consult?mode=photo')
+  await view.get('#consult-message').setValue('첫 질문')
+  await view.get('form').trigger('submit')
+  expect(fetchMock).not.toHaveBeenCalled()
+  await view.get('#consult-message').setValue('')
+  const picker = view.get('#consult-photo')
+  Object.defineProperty(picker.element, 'files', { value: [file] })
+  await picker.trigger('change')
+  await view.get('form').trigger('submit')
+  await flushPromises()
+  expect(view.find('.photo-preview').exists()).toBe(true)
+  expect(router.currentRoute.value.query.conversationId).toBe('12')
+  await view.get('[role="alert"] button').trigger('click')
+  await flushPromises()
+  expect(requests).toEqual([
+    '/api/v1/ai/conversations', '/api/v1/files/upload-requests',
+    '/api/v1/files/25/content?signature=test', '/api/v1/files/25/complete',
+    '/api/v1/ai/conversations/12/messages', '/api/v1/ai/conversations/12/messages',
+    '/api/v1/ai/conversations/12',
+  ])
+  expect(messages[0]).toEqual({ mode: 'PHOTO', fileId: 25, text: '', clientMessageId: expect.any(String) })
+  expect(messages[1]).toEqual(messages[0])
+  expect(view.find('.photo-preview').exists()).toBe(false)
+  const stream = TestEventSource.connections[0]!
+  expect(view.text()).toContain('사진 분석 중')
+  emitReply(stream, 'error', 1, { message: '사진 분석 실패' })
+  await flushPromises()
+  expect(view.get('.message.ai [role="alert"]').text()).toBe('사진 분석 실패')
+  await view.get('.message.ai button').trigger('click')
+  await flushPromises()
+  expect(messages[2]).toMatchObject({ mode: 'PHOTO', fileId: 25 })
+  expect(messages[2]?.clientMessageId).not.toBe(messages[1]?.clientMessageId)
+  emitReply(stream, 'result', 2, { cards: [] })
+  emitReply(stream, 'done', 2)
+  await flushPromises()
+  expect(view.text()).toContain('식별 후보가 없어요')
+  expect(view.get('.message.ai button').text()).toBe('사진 다시 첨부')
+  await view.get('#consult-message').setValue('어느 면을 찍을까요?')
+  expect(view.get('.send').attributes('disabled')).toBeUndefined()
+  await view.get('form').trigger('submit')
+  await flushPromises()
+  expect(messages[3]).toEqual({ mode: 'PHOTO', text: '어느 면을 찍을까요?', clientMessageId: expect.any(String) })
+  expect(requests.filter(path => path.includes('/files/'))).toHaveLength(3)
+  view.unmount()
+})
+
+it.each(['취소', '제거'])('기존 증상 상담에서 첨부 %s 후 같은 방에 증상 질문을 보낸다', async (action) => {
+  vi.stubGlobal('URL', class extends URL {
+    static createObjectURL = () => 'blob:preview'
+    static revokeObjectURL = vi.fn()
+  })
+  const sent: unknown[] = []
+  vi.stubGlobal('fetch', vi.fn(async (url: string, options: RequestInit = {}) => {
+    if (url === '/api/auth/csrf') return csrfResponse()
+    if (url === '/api/v1/ai/conversations/12/messages') {
+      sent.push(JSON.parse(String(options.body)))
+      return acceptedMessageResponse(1, '후속 질문')
+    }
+    return Response.json({ conversationId: 12, mode: 'SYMPTOM', results: [], messages: [] })
+  }))
+  const { view } = await openConsult('/consult?conversationId=12')
+  await view.get('#consult-message').setValue('후속 질문')
+  await view.get('button[aria-label="사진 첨부"]').trigger('click')
+  const picker = view.get('#consult-photo')
+  if (action === '제거') {
+    Object.defineProperty(picker.element, 'files', { value: [new File(['x'], 'pill.png', { type: 'image/png' })] })
+    await picker.trigger('change')
+    await view.get('.file-remove').trigger('click')
+  } else {
+    await picker.trigger('cancel')
+  }
+  expect(view.get('.send').attributes('disabled')).toBeUndefined()
+  await view.get('form').trigger('submit')
+  await flushPromises()
+  expect(sent).toEqual([expect.objectContaining({ mode: 'SYMPTOM', text: '후속 질문' })])
+  view.unmount()
+})
+
+it('사진 첨부 이력이 있는 방에서만 재진입 후 텍스트 후속 질문을 허용한다', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    const id = Number(url.split('/').pop())
+    return Response.json({
+      conversationId: id, mode: 'PHOTO', results: [],
+      messages: [{ role: 'USER', messageId: 1, text: '질문', attachments: id === 12 ? [{ fileName: '상담 사진' }] : [] }],
+    })
+  }))
+  const { view, router } = await openConsult('/consult?conversationId=12')
+  await view.get('#consult-message').setValue('후속 질문')
+  expect(view.get('.send').attributes('disabled')).toBeUndefined()
+  await router.push('/consult?conversationId=13')
+  await flushPromises()
+  await view.get('#consult-message').setValue('첫 질문')
+  expect(view.get('.send').attributes('disabled')).toBeDefined()
+  view.unmount()
+})
+
+it.each(['PHOTO', 'SYMPTOM'])('%s 상담에서 사진을 전송하고 실시간 후보를 선택한 뒤 품목 상세를 거쳐 같은 방에서 후속 질문을 보낸다', async (roomMode) => {
+  const cards = [
+    { productId: 11, title: '품목11', description: '흰색' },
+    { productId: 22, title: '품목22', description: '노랑', matchedClues: [{ field: 'COLOR', value: '노랑' }] },
+  ]
+  const file = new File(['photo'], '포장.png', { type: 'image/png' })
+  vi.stubGlobal('URL', class extends URL {
+    static createObjectURL = () => 'blob:photo'
+    static revokeObjectURL = vi.fn()
+  })
+  const requests: Record<string, unknown>[] = []
+  vi.stubGlobal('fetch', vi.fn(async (resource: string | URL, options: RequestInit = {}) => {
+    const url = new URL(resource, window.location.origin).pathname
+    if (url === '/api/v1/files/upload-requests') {
+      return Response.json({ fileId: 25, uploadUrl: '/api/v1/files/25/content?signature=test' })
+    }
+    if (url === '/api/v1/files/25/content') {
+      expect(options.body).toBe(file)
+      return new Response(null, { status: 204 })
+    }
+    if (url === '/api/v1/files/25/complete') return Response.json({ fileId: 25, status: 'VERIFIED' })
+    if (url === '/api/auth/csrf') return csrfResponse()
+    if (url === '/api/v1/drugs/22') return Response.json({ data: {
+      productId: 22, name: '품목22', indications: '품목22 허가 정보', sourceUrl: 'https://nedrug.mfds.go.kr/',
+    } })
+    if (url === '/api/v1/ai/conversations/12/messages') {
+      requests.push(JSON.parse(String(options.body)))
+      return acceptedMessageResponse(requests.length * 2 - 1, String(requests.at(-1)?.text || '기본 정보'))
+    }
+    expect(url).toBe('/api/v1/ai/conversations/12')
+    // 선택 전에는 저장된 후보를 비워 두어 카드가 실제 SSE result 경로에서만 나타나게 한다.
+    return Response.json({
+      conversationId: 12, mode: roomMode,
+      messages: requests.length < 2 ? [] : [
+        { role: 'USER', messageId: 1, jobId: 1, text: '사진', attachments: [{ fileName: '사진' }] },
+        { role: 'ASSISTANT', messageId: 2, jobId: 1, text: '후보' },
+        { role: 'USER', messageId: 3, jobId: 3, text: '기본 정보', selectedProductId: 22 },
+        { role: 'ASSISTANT', messageId: 4, jobId: 3, text: '공식 설명' },
+      ],
+      results: requests.length < 2 ? [] : cards.map(card => ({ ...card, messageId: 2 })),
+    })
+  }))
+  const path = '/consult?conversationId=12'
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/consult', name: 'consult', component: ConsultView },
+      { path: '/drugs/:id', component: DrugDetailView },
+    ],
+  })
+  await router.push(path)
+  const view = mount(RouterView, { global: { plugins: [router], stubs: { ConversationList: true } } })
+  await flushPromises()
+  if (roomMode === 'SYMPTOM') await view.get('button[aria-label="사진 첨부"]').trigger('click')
+  const picker = view.get('#consult-photo')
+  Object.defineProperty(picker.element, 'files', { value: [file] })
+  await picker.trigger('change')
+  await view.get('form').trigger('submit')
+  await flushPromises()
+  expect(requests).toEqual([{ mode: 'PHOTO', fileId: 25, text: '', clientMessageId: expect.any(String) }])
+  expect(view.find('.choose-drug').exists()).toBe(false)
+  const stream = TestEventSource.connections[0]!
+  emitReply(stream, 'result', 1, { cards })
+  emitReply(stream, 'done', 1)
+  await flushPromises()
+  await view.get('#consult-message').setValue('이 약의 주의사항은?')
+  expect(view.get('.result-card dl').text()).toContain('색상노랑')
+  expect(view.findAll('.choose-drug')).toHaveLength(2)
+  await view.findAll('.choose-drug')[1]!.trigger('click')
+  await flushPromises()
+  expect(requests[1]).toEqual({ mode: 'PHOTO', selectedProductId: 22, text: '', clientMessageId: expect.any(String) })
+  expect(view.get('.selected-drug').text()).toContain('품목22')
+  expect((view.get('#consult-message').element as HTMLInputElement).value).toBe('이 약의 주의사항은?')
+  await view.findAll('.result-card')[1]!.get('a').trigger('click')
+  await flushPromises()
+  expect(router.currentRoute.value.fullPath).toBe('/drugs/22?conversationId=12')
+  expect(view.get('.drug-sections').text()).toContain('품목22 허가 정보')
+  expect(view.get('.source a').attributes('href')).toBe('https://nedrug.mfds.go.kr/')
+  await view.get('.actions a').trigger('click')
+  await flushPromises()
+  expect(router.currentRoute.value.fullPath).toBe(path)
+  expect(view.findAll('.choose-drug')[1]!.attributes('aria-pressed')).toBe('true')
+  expect(view.get('.selected-drug').text()).toContain('품목22')
+  await view.get('#consult-message').setValue('주의사항을 알려주세요')
+  await view.get('form').trigger('submit')
+  await flushPromises()
+  expect(requests[2]).toEqual({
+    mode: 'PHOTO', selectedProductId: 22, text: '주의사항을 알려주세요', clientMessageId: expect.any(String),
+  })
+  expect((view.get('#consult-message').element as HTMLInputElement).value).toBe('')
+  view.unmount()
+})
+
+it('자동 제목을 갱신하고 목록에서 취소 및 이름 변경을 처리한다', async () => {
+  let title = '처음 제목'
+  const writes: string[] = []
+  vi.stubGlobal('fetch', vi.fn(async (url: string | URL, options: RequestInit = {}) => {
+    const path = new URL(url, window.location.origin).pathname
+    if (path === '/api/auth/csrf') return csrfResponse()
+    if (path.endsWith('/12/title') && options.method === 'PATCH') {
+      title = JSON.parse(String(options.body)).title
+      writes.push(title)
+      return Response.json({ title })
+    }
+    const room = { conversationId: 12, mode: 'PHOTO', updatedAt: '2026-12-21T10:00:00Z', title }
+    if (path.endsWith('/12')) return Response.json({ ...room, messages: [], results: [] })
+    return Response.json({ items: [room], nextCursor: null })
+  }))
+  const { view } = await openConsult('/consult?conversationId=12', true)
+  title = '약 사진 식별'
+  TestEventSource.connections[0]!.dispatchEvent(new MessageEvent('title'))
+  await flushPromises()
+  expect(view.get('h2').text()).toBe(title)
+  expect(view.get('.conversation-row strong').text()).toBe(title)
+  expect(view.find('.room-entry button').exists()).toBe(false)
+  const edit = () => view.get('.conversation-row strong').trigger('dblclick')
+  await edit()
+  await view.get('.rename input').trigger('keydown', { key: 'Escape' })
+  expect(writes).toEqual([])
+  await edit()
+  await view.get('.rename input').setValue('  ')
+  await view.get('.rename').trigger('submit')
+  expect(view.get('.rename [role="alert"]').text()).toContain('50자')
+  await view.get('.rename input').setValue('  내 약 정보  ')
+  await view.get('.rename').trigger('submit')
+  await flushPromises()
+  expect(writes).toEqual(['내 약 정보'])
+  expect(view.get('h2').text()).toBe('내 약 정보')
+  expect(view.get('.conversation-row strong').text()).toBe('내 약 정보')
+  view.unmount()
+})
+
+it('제목 더블클릭은 이동 없이 편집하고 바깥 클릭은 저장하며 한 번 클릭은 방을 연다', async () => {
+  const rooms = [12, 13].map(conversationId => ({
+    conversationId, title: '상담 ' + conversationId, updatedAt: '2026-12-21T10:00:00Z', mode: 'PHOTO',
+  }))
+  const writes: string[] = []
+  vi.stubGlobal('fetch', vi.fn(async (url: string | URL, options: RequestInit = {}) => {
+    const path = new URL(url, window.location.origin).pathname
+    if (path === '/api/auth/csrf') return csrfResponse()
+    if (path.endsWith('/13/title') && options.method === 'PATCH') {
+      const title = JSON.parse(String(options.body)).title
+      writes.push(title)
+      return Response.json({ title })
+    }
+    const room = rooms.find(item => path.endsWith('/' + item.conversationId))
+    return Response.json(room ? { ...room, messages: [], results: [] } : { items: rooms, nextCursor: null })
+  }))
+  const { view, router } = await openConsult('/consult?conversationId=12', true)
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    const title = () => view.get('.conversation-row[href$="conversationId=13"] strong')
+    await title().trigger('click', { detail: 1 })
+    await title().trigger('click', { detail: 2 })
+    await title().trigger('dblclick')
+    await vi.advanceTimersByTimeAsync(500)
+    expect(router.currentRoute.value.query.conversationId).toBe('12')
+    const input = view.get('.rename input')
+    const element = input.element as HTMLInputElement
+    expect(element.value.slice(element.selectionStart!, element.selectionEnd!)).toBe('상담 13')
+    await input.setValue('바뀐 제목')
+    document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    await flushPromises()
+    expect(writes).toEqual(['바뀐 제목'])
+    expect(title().text()).toBe('바뀐 제목')
+    await title().trigger('click', { detail: 1 })
+    await vi.advanceTimersByTimeAsync(500)
+    await flushPromises()
+    expect(router.currentRoute.value.query.conversationId).toBe('13')
+  } finally {
+    vi.useRealTimers()
+    view.unmount()
+  }
 })

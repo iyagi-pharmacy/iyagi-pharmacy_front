@@ -1,11 +1,14 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { useRoute } from 'vue-router'
-import { fetchConversations, type ConversationSummary } from '../lib/conversations'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { fetchConversations, renameConversation, type ConversationSummary } from '../lib/conversations'
 
 // 전체 목록에서는 모든 항목을, 사이드바에서는 앞의 두 항목만 보여준다.
 const props = defineProps<{ compact?: boolean; currentRoom?: ConversationSummary }>()
 const route = useRoute()
+const router = useRouter()
+let pendingClick: number | undefined
+const originalTitle = ref('')
 const selectedId = computed(() =>
   route.name === 'consult' ? route.query.conversationId : undefined,
 )
@@ -15,6 +18,85 @@ const loading = ref(false)
 const errorMessage = ref('')
 const nextCursor = ref<string | null>(null)
 const controller = new AbortController()
+
+const emit = defineEmits<{ renamed: [id: number, title: string] }>()
+const editing = ref<number>()
+const draft = ref('')
+const saving = ref(false)
+const saveError = ref('')
+const container = ref<HTMLElement>()
+const titles = ref(new Map<number, string>())
+
+watch(() => props.currentRoom, room => {
+  if (room?.title) titles.value.set(room.conversationId, room.title)
+}, { immediate: true })
+
+function label(item: ConversationSummary) {
+  const mode = item.mode === 'SYMPTOM' ? '증상 상담' : '사진으로 약 식별'
+  return titles.value.get(item.conversationId) || item.title || `${mode} #${item.conversationId}`
+}
+
+function cancelNavigation() {
+  window.clearTimeout(pendingClick)
+  pendingClick = undefined
+}
+
+function clickTitle(event: MouseEvent, id: number) {
+  cancelNavigation()
+  // 새 탭 열기 등 브라우저 기본 동작은 링크에 맡긴다.
+  if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button !== 0) return
+  event.preventDefault()
+  event.stopPropagation()
+  if (event.detail > 1) return
+  pendingClick = window.setTimeout(() => {
+    void router.push({ name: 'consult', query: { conversationId: String(id) } })
+  }, 300)
+}
+
+function saveOutside(event: PointerEvent) {
+  const form = container.value?.querySelector('.rename')
+  if (editing.value !== undefined && form && !form.contains(event.target as Node)) {
+    void save(editing.value)
+  }
+}
+
+async function edit(item: ConversationSummary) {
+  cancelNavigation()
+  if (editing.value !== undefined) return
+  editing.value = item.conversationId
+  originalTitle.value = label(item)
+  draft.value = originalTitle.value
+  saveError.value = ''
+  await nextTick()
+  const input = container.value?.querySelector('input')
+  input?.focus()
+  input?.select()
+}
+
+async function save(id: number) {
+  if (saving.value || editing.value !== id) return
+  const title = draft.value.trim()
+  if (!title || title.length > 50) {
+    saveError.value = '제목은 1~50자로 입력해 주세요.'
+    return
+  }
+  if (title === originalTitle.value) {
+    editing.value = undefined
+    return
+  }
+  saving.value = true
+  try {
+    // 목록에서 다른 화면으로 이동해도 이미 시작한 저장은 완료한다.
+    const saved = await renameConversation(id, title, AbortSignal.timeout(15000))
+    titles.value.set(id, saved)
+    emit('renamed', id, saved)
+    editing.value = undefined
+  } catch {
+    if (!controller.signal.aborted) saveError.value = '저장하지 못했어요. 다시 시도해 주세요.'
+  } finally {
+    saving.value = false
+  }
+}
 
 const visibleItems = computed(() => {
   if (!props.compact) return items.value
@@ -57,27 +139,39 @@ async function loadConversations() {
 }
 
 onMounted(loadConversations)
-onUnmounted(() => controller.abort())
+onMounted(() => document.addEventListener('pointerdown', saveOutside, true))
+watch(() => route.fullPath, cancelNavigation)
+onUnmounted(() => {
+  cancelNavigation()
+  document.removeEventListener('pointerdown', saveOutside, true)
+  controller.abort()
+})
 </script>
 
 <template>
-  <div class="conversation-list" :aria-busy="loading">
-    <RouterLink
-      v-for="item in visibleItems"
-      :key="item.conversationId"
-      class="conversation-row"
-      :aria-current-value="String(item.conversationId) === selectedId ? 'page' : 'false'"
-      :to="{ name: 'consult', query: { conversationId: String(item.conversationId) } }"
-    >
-      <!-- 목록 응답에는 제목이 없으므로 유형과 상담 ID로 방을 구분한다. -->
-      <strong>
-        {{ item.mode === 'SYMPTOM' ? '증상 상담' : item.mode }}
-        #{{ item.conversationId }}
-      </strong>
-      <time :datetime="item.updatedAt">
-        {{ dateFormat.format(new Date(item.updatedAt)) }}
-      </time>
-    </RouterLink>
+  <div ref="container" class="conversation-list" :aria-busy="loading">
+    <div v-for="item in visibleItems" :key="item.conversationId" class="room-entry">
+      <form v-if="editing === item.conversationId" class="rename" @submit.prevent="save(item.conversationId)">
+        <input v-model="draft" aria-label="상담 제목" maxlength="50" :disabled="saving"
+          @input="saveError = ''" @keydown.esc.prevent="editing = undefined" />
+        <button type="submit" :disabled="saving">저장</button>
+        <button type="button" :disabled="saving" @click="editing = undefined">취소</button>
+        <small v-if="saveError" role="alert">{{ saveError }}</small>
+      </form>
+      <RouterLink
+        v-else
+        class="conversation-row"
+        :aria-current-value="String(item.conversationId) === selectedId ? 'page' : 'false'"
+        :to="{ name: 'consult', query: { conversationId: String(item.conversationId) } }"
+      >
+        <strong
+          :title="label(item) + ' · 더블클릭하여 이름 변경'"
+          @click="clickTitle($event, item.conversationId)"
+          @dblclick.left.prevent.stop="edit(item)"
+        >{{ label(item) }}</strong>
+        <time :datetime="item.updatedAt">{{ dateFormat.format(new Date(item.updatedAt)) }}</time>
+      </RouterLink>
+    </div>
 
     <!-- 첫 조회가 끝나기 전에 빈 목록 안내가 잠깐 뜨는 것을 막는다. -->
     <p
@@ -108,7 +202,39 @@ onUnmounted(() => controller.abort())
   gap: 12px;
 }
 
+.room-entry, .rename {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 4px;
+}
+.rename {
+  width: 100%;
+  flex-wrap: wrap;
+}
+.rename input {
+  min-width: 0;
+  flex: 1;
+  padding: 8px;
+  border: 1px solid var(--brand);
+  border-radius: 8px;
+}
+.rename small { width: 100%; color: #a43324; }
+.room-entry button {
+  padding: 7px;
+  border-radius: 8px;
+  font-weight: 600;
+}
+.room-entry button:hover { background: var(--tinted); }
+.conversation-row strong {
+  user-select: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .conversation-row {
+  min-width: 0;
+  flex: 1;
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;

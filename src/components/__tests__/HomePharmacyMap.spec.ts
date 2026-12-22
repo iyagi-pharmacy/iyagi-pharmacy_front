@@ -78,8 +78,14 @@ async function mountHome(
       return Promise.resolve(response([{ code: '11560', name: '영등포구' }]))
     if (url === '/api/regions/districts?provinceCode=26')
       return Promise.resolve(response([{ code: '26110', name: '중구' }]))
-    const params = new URL(url, 'http://localhost').searchParams
-    return search(Number(params.get('page')), params.get('regionCode') ?? '')
+    const { pathname, searchParams } = new URL(url, 'http://localhost')
+    // 로그인 직후 예약과 약국을 함께 조회하므로 각 API에 독립적인 응답을 준다.
+    if (pathname === '/api/pickup-reservations/active') return Promise.resolve(response(null))
+    if (pathname === '/api/pickup-reservations')
+      return Promise.resolve(response({ content: [], page: 0, size: 50, totalElements: 0, totalPages: 0 }))
+    if (pathname === '/api/pharmacies')
+      return search(Number(searchParams.get('page')), searchParams.get('regionCode') ?? '')
+    throw new Error(`모의 응답이 없는 요청: ${url}`)
   })
   vi.stubGlobal('fetch', fetchMock)
   vi.stubGlobal(
