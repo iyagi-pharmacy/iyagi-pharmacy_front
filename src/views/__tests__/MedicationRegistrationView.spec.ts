@@ -138,6 +138,7 @@ it.each(['keep', 'replace', 'remove'] as const)('상세를 조회하고 수정�
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     if (url === '/api/medication-profiles') return response([{ profileId: 2, name: '김영희', relationship: 'PARENT' }])
     if (url === '/api/auth/csrf') return response({ token: 'csrf' })
+    if (url === '/api/medications/12/reminders') return response([])
     if (url !== '/api/medications/12') throw new Error('예상하지 못한 요청')
     if (init?.method !== 'PUT') return response(medication)
     expect(init.credentials).toBe('include')

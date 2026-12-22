@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
+import MedicationReminders from '../components/MedicationReminders.vue'
 import MedicationImage from '../components/MedicationImage.vue'
 import { getMedication, getMedicationProfiles } from '../lib/medicationProfiles'
 import { hasMedicationEnded } from '../lib/medicationDates'
@@ -66,6 +67,7 @@ watch([() => route.params.id, retry], async ([id], _previous, onCleanup) => {
         <RouterLink class="btn" :to="{ name: 'medication-edit', params: { id: medication.medicationId } }">정보 수정</RouterLink>
       </div>
     </section>
+    <MedicationReminders v-if="medication" :key="medication.medicationId" :medication-id="medication.medicationId" />
   </main>
 </template>
 

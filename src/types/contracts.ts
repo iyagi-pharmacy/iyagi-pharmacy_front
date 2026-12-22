@@ -76,6 +76,17 @@ export interface UserMedicationSummary {
   expiresOn: string | null
   status: MedicationStatus
 }
+export interface MedicationReminder {
+  reminderId: number
+  medicationId: number
+  reminderType: 'DOSE'
+  localTime: string
+  weekdays: number[]
+  timeZone: string
+  active: boolean
+  nextTriggerAt: string | null
+}
+
 export interface ReminderSummary {
   id: number
   medicationId: number

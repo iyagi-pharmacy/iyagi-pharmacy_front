@@ -1,4 +1,4 @@
-import type { MedicationProfileSummary, FamilyRelationship, UserMedicationSummary } from '../types/contracts'
+import type { MedicationProfileSummary, FamilyRelationship, UserMedicationSummary, MedicationReminder } from '../types/contracts'
 
 const PROFILE_URL = '/api/medication-profiles'
 
@@ -152,4 +152,20 @@ export async function searchMedicationDrugs(query: string, page: number, signal:
   const result = await readData<{ items: DrugSearchItem[]; hasNext: boolean }>(response, 200, '공식 품목을 검색하지 못했어요.')
   if (!Array.isArray(result.items)) throw new Error('공식 품목 검색 결과를 확인할 수 없어요.')
   return result
+}
+
+const remindersUrl = (medicationId: number) => `${medicationUrl(medicationId)}/reminders`
+
+export async function getMedicationReminders(medicationId: number, signal: AbortSignal) {
+  const response = await fetch(remindersUrl(medicationId), { credentials: 'include', signal })
+  const reminders = await readData<MedicationReminder[]>(response, 200, '복약 알림을 불러오지 못했어요.')
+  if (!Array.isArray(reminders)) throw new Error('복약 알림 목록을 확인할 수 없어요.')
+  return reminders
+}
+
+export async function createMedicationReminder(
+  medicationId: number, reminder: { localTime: string; weekdays: number[] }, signal: AbortSignal,
+) {
+  const response = await writeWithCsrf('POST', remindersUrl(medicationId), reminder, signal)
+  return readData<MedicationReminder>(response, 201, '복약 알림을 등록하지 못했어요.')
 }

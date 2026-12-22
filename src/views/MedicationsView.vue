@@ -183,7 +183,7 @@ onUnmounted(() => request.abort())
       <div><p class="eyebrow">오늘의 복약 일정</p><h2>{{ selectedName ? `${selectedName}님의 다음 알림` : '다음 알림' }}</h2><p>{{ currentMedication ? `${currentMedication.name} · ${currentMedication.schedule}` : '예정된 복약 일정이 없어요' }}</p></div><button class="btn btn--accent" :disabled="!currentMedication" @click="taken = !taken">{{ taken ? '복용 기록 완료' : '복용했어요' }}</button>
     </section>
     <section class="medication-section">
-      <div class="section-heading"><h2 class="section-title">등록한 복용약</h2><RouterLink class="text-button" to="/reminders">알림 관리</RouterLink></div>
+      <div class="section-heading"><h2 class="section-title">등록한 복용약</h2><RouterLink :to="{ name: 'reminders' }">기기 알림 설정</RouterLink></div>
       <p v-if="deletionError" class="family-error" role="alert">{{ deletionError }}</p>
       <p v-if="medicationLoading" role="status">복용약을 불러오는 중이에요.</p>
       <div v-if="medicationError" class="profile-list-error">
@@ -231,7 +231,10 @@ onUnmounted(() => request.abort())
               <div><dt>처방 일수</dt><dd>{{ medicine.prescribedDays == null ? '미입력' : `${medicine.prescribedDays}일` }}</dd></div>
               <div><dt>보유 약 유통기한</dt><dd>{{ medicine.expiresOn ?? '미입력' }}</dd></div>
             </dl>
-            <RouterLink class="btn btn--secondary" :to="{ name: 'medication-edit', params: { id: medicine.medicationId } }">수정</RouterLink>
+            <div class="medication-actions">
+              <RouterLink class="btn btn--secondary" :to="{ name: 'medication-edit', params: { id: medicine.medicationId } }">수정</RouterLink>
+              <RouterLink class="btn btn--secondary" :to="{ name: 'medication-detail', params: { id: medicine.medicationId } }">알림 관리</RouterLink>
+            </div>
           </div>
         </article>
       </div>
@@ -251,7 +254,7 @@ onUnmounted(() => request.abort())
 .profile-list-error { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-bottom:18px; }
 .today-card { display:flex; align-items:center; justify-content:space-between; gap:24px; padding:28px; border-radius:18px; background:var(--brand); color:white; }.today-card h2 { margin-bottom:8px; }.today-card p { margin:0; color:#dccfbe; }
 .btn--accent:hover { background:#f6d788; color:#30221c; }.btn--accent:disabled { background:var(--disabled); color:var(--muted); }
-.medication-section { margin-top:40px; }.text-button { border:0; background:transparent; font-weight:700; text-decoration:underline; }
+.medication-section { margin-top:40px; }
 .medication-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); align-items:start; gap:12px; }
 .medication-card { padding:12px; }
 .medication-card--ended { background:#f2f0eb; border-color:#d6d0c6; }
@@ -268,6 +271,7 @@ onUnmounted(() => request.abort())
 .medication-summary[aria-expanded='true'] .medication-chevron { transform:translateY(2px) rotate(225deg); }
 .medication-delete { min-height:40px; padding:0 12px; white-space:nowrap; }
 .medication-details { margin:10px 4px 4px; padding-top:12px; border-top:1px solid var(--border); }
+.medication-actions { display:flex; flex-wrap:wrap; gap:8px; }
 .medication-details dl { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin:0 0 12px; }
 .medication-details dt { color:var(--muted); font-size:13px; }
 .medication-details dd { margin:2px 0 0; font-size:14px; overflow-wrap:anywhere; }
