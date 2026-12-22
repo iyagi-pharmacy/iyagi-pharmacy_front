@@ -57,7 +57,12 @@ export interface PaymentSummary {
   refundedAt?: string
 }
 
-export interface MedicationProfileSummary { id: number; ownerUserId: number; name: string; relationship: string }
+export type FamilyRelationship = 'PARENT' | 'SPOUSE' | 'CHILD' | 'SIBLING' | 'OTHER'
+export interface MedicationProfileSummary {
+  profileId: number
+  name: string
+  relationship: 'SELF' | FamilyRelationship
+}
 export interface UserMedicationSummary {
   id: number
   profileId: number
