@@ -27,7 +27,7 @@ const loginLocation = computed(() => ({
 }))
 const step = ref(0)
 const provider = computed(() => (typeof route.query.provider === 'string' ? route.query.provider : ''))
-const form = reactive({ loginId: '', password: '', passwordConfirm: '', email: '', emailVerificationToken: '', fullName: '', nickname: '', age: 20, gender: '' as Gender | '', phone: '', regionCode: '', terms: false, privacy: false, profile: null as File | null })
+const form = reactive({ loginId: '', password: '', passwordConfirm: '', email: '', emailVerificationToken: '', fullName: '', nickname: '', birthDate: '', gender: '' as Gender | '', phone: '', regionCode: '', terms: false, privacy: false, profile: null as File | null })
 const steps = ['계정 정보', '프로필', '연락처', '약관 확인']
 const error = ref('')
 const isSubmitting = ref(false)
@@ -74,7 +74,29 @@ const nameValid = computed(() => {
   const name = form.fullName.trim()
   return name.length >= 2 && /^[가-힣A-Za-z\s]+$/.test(name)
 })
-const ageValid = computed(() => Number.isInteger(Number(form.age)) && Number(form.age) >= 1 && Number(form.age) <= 120)
+const koreanDateFormat = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit',
+})
+const BIRTH_DATE_ERROR = '생년월일은 한국 날짜 기준 만 1세부터 120세까지 입력할 수 있어요.'
+
+const isBirthDateValid = (value: string) => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
+  const year = Number(value.slice(0, 4))
+  const month = Number(value.slice(5, 7))
+  const day = Number(value.slice(8, 10))
+  const leapYear = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0)
+  const lastDay = [31, leapYear ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1]
+  if (!lastDay || day < 1 || day > lastDay) return false
+
+  const today = koreanDateFormat.formatToParts(new Date())
+  const todayYear = Number(today.find((part) => part.type === 'year')?.value)
+  const todayMonth = Number(today.find((part) => part.type === 'month')?.value)
+  const todayDay = Number(today.find((part) => part.type === 'day')?.value)
+  const beforeBirthday = todayMonth * 100 + todayDay < month * 100 + day
+  const age = todayYear - year - Number(beforeBirthday)
+  return age >= 1 && age <= 120
+}
+const birthDateValid = computed(() => isBirthDateValid(form.birthDate))
 const phoneDigits = computed(() => form.phone.replace(/\D/g, ''))
 // 010은 11자리, 구형 이동통신 식별번호는 10~11자리이며 하이픈은 자리 구분에 맞을 때만 허용한다.
 const phoneValid = computed(() => /^(?:010(?:\d{8}|-\d{4}-\d{4})|01[16789](?:\d{7,8}|-\d{3,4}-\d{4}))$/.test(form.phone.trim()))
@@ -84,7 +106,7 @@ const loginIdConfirmed = computed(() => loginIdAvailable.value && checkedLoginId
 const emailConfirmed = computed(() => Boolean(form.emailVerificationToken) && emailVerifiedFor.value === form.email.trim())
 const currentStepValid = computed(() => {
   if (step.value === 0) return Boolean((provider.value || loginIdConfirmed.value) && (provider.value || (passwordValid.value && passwordConfirmed.value)) && emailValid.value && emailConfirmed.value)
-  if (step.value === 1) return nameValid.value && nicknameValid.value && Boolean(form.gender) && ageValid.value && nicknameConfirmed.value
+  if (step.value === 1) return nameValid.value && nicknameValid.value && Boolean(form.gender) && birthDateValid.value && nicknameConfirmed.value
   if (step.value === 2) return phoneValid.value && Boolean(form.regionCode)
   if (step.value === 3) return form.terms && form.privacy
   return false
@@ -212,7 +234,8 @@ const validateStep = () => {
   if (step.value === 1) {
     if (!nameValid.value) return '이름은 숫자 없이 두 글자 이상 입력해 주세요.'
     if (!nicknameConfirmed.value) return '사용할 닉네임의 중복 확인을 완료해 주세요.'
-    if (!form.gender || !ageValid.value) return '나이와 성별을 확인해 주세요.'
+    if (!isBirthDateValid(form.birthDate)) return BIRTH_DATE_ERROR
+    if (!form.gender) return '성별을 선택해 주세요.'
   }
   if (step.value === 2 && !currentStepValid.value) return '휴대전화 번호 형식과 주소를 확인해 주세요.'
   if (step.value === 3 && (!form.terms || !form.privacy)) return '필수 약관을 각각 확인해 주세요.'
@@ -331,10 +354,16 @@ const getErrorMessage = (status: number, body: ErrorResponse) => {
 }
 
 const submitSignup = async () => {
+  if (!isBirthDateValid(form.birthDate)) {
+    error.value = BIRTH_DATE_ERROR
+    step.value = 1
+    return
+  }
+
   // 식별·표시 문자열은 전송 직전에 정규화하고 비밀번호는 사용자가 입력한 원문을 유지한다.
   const signup = {
     loginId: form.loginId.trim(), password: form.password, email: form.email.trim(), fullName: form.fullName.trim(),
-    nickname: form.nickname.trim(), age: Number(form.age), gender: form.gender, phoneNumber: phoneDigits.value,
+    nickname: form.nickname.trim(), birthDate: form.birthDate, gender: form.gender, phoneNumber: phoneDigits.value,
     regionCode: form.regionCode, emailVerificationToken: form.emailVerificationToken,
     consents: [
       { type: 'TERMS_OF_SERVICE', documentVersion: CONSENT_DOCUMENT_VERSION },
@@ -398,7 +427,11 @@ onMounted(loadProvinces)
             <div class="profile-preview"><img v-if="profilePreviewUrl" :src="profilePreviewUrl" alt="선택한 프로필 사진 미리보기" /><div v-else class="default-avatar" role="img" aria-label="기본 프로필 이미지"><span class="avatar-head"></span><span class="avatar-body"></span></div></div>
             <div class="field"><label for="signup-profile">프로필 사진 (선택)</label><FilePicker id="signup-profile" ref="profilePicker" accept="image/jpeg,image/png" hint="JPG 또는 PNG 한 장 · 최대 5MB" :initial-name="form.profile?.name" @change="onProfileChange" /></div>
             <div class="grid-2"><div class="field"><label for="signup-name">이름</label><input id="signup-name" v-model="form.fullName" class="input" /><small :class="['field-message', { valid: nameValid, empty: !form.fullName }]">{{ form.fullName ? (nameValid ? '사용 가능한 이름입니다.' : '숫자 없이 두 글자 이상 입력해 주세요.') : '이름 검증 안내' }}</small></div><div class="field"><label for="signup-nickname">닉네임</label><div class="input-action"><input id="signup-nickname" v-model="form.nickname" class="input" @input="onNicknameInput" /><button class="btn btn--secondary" type="button" :disabled="!nicknameValid || isCheckingNickname" @click="checkNickname">{{ isCheckingNickname ? '확인 중' : '중복 확인' }}</button></div><small aria-live="polite" :class="['field-message', { valid: nicknameConfirmed, empty: !nicknameMessage }]">{{ nicknameMessage || '닉네임 중복 확인 안내' }}</small></div></div>
-            <div class="field"><label for="signup-age">나이</label><input id="signup-age" v-model.number="form.age" class="input" type="number" min="1" max="120" /><small :class="['field-message', { valid: ageValid, empty: ageValid }]">{{ ageValid ? '나이 검증 안내' : '나이는 1부터 120 사이의 정수로 입력해 주세요.' }}</small></div>
+            <div class="field">
+              <label for="signup-birth-date">생년월일</label>
+              <input id="signup-birth-date" v-model="form.birthDate" class="input" type="date" autocomplete="bday" required aria-describedby="signup-birth-date-message" />
+              <small id="signup-birth-date-message" class="field-message" :class="{ empty: !form.birthDate || birthDateValid }">{{ BIRTH_DATE_ERROR }}</small>
+            </div>
             <fieldset class="choice-group"><legend>성별</legend><label v-for="item in [{ v: 'MALE', l: '남성' }, { v: 'FEMALE', l: '여성' }, { v: 'OTHER', l: '비밀' }]" :key="item.v" :class="{ selected: form.gender === item.v }"><input v-model="form.gender" type="radio" :value="item.v" />{{ item.l }}</label></fieldset>
           </template>
           <template v-else-if="step === 2">

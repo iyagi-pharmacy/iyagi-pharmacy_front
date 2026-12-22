@@ -13,7 +13,8 @@ export interface UserSummary {
   email: string
   fullName: string
   nickname: string
-  age: number
+  birthDate: string | null
+  age: number | null
   gender: Gender
   phoneNumber: string
   regionCode: string

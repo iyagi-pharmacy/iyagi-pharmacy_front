@@ -75,6 +75,8 @@ async function mountPickup() {
     id: 1,
     loginId: 'consumer',
     nickname: '소비자',
+    birthDate: null,
+    age: null,
     role: 'CONSUMER',
     regionCode: '11560',
     pharmacyId: null,
