@@ -9,7 +9,7 @@ const auth = useAuthStore()
     <h1 class="page-title">약국 찾기</h1>
     <HomePharmacyMap
       v-if="auth.user"
-      :key="auth.user.id"
+      :key="`${auth.user.id}:${auth.user.regionCode}`"
       :region-code="auth.user.regionCode"
       full
     />

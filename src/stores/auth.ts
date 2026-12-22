@@ -10,7 +10,12 @@ export interface AuthUser {
   id: number
   loginId: string
   fullName?: string
+  email: string
+  profileImageUrl: string | null
   nickname: string
+  phoneNumber: string
+  birthDate: string | null
+  age: number | null
   role: UserRole
   regionCode: string
   pharmacyId?: number | null
@@ -74,6 +79,7 @@ async function requestUser(url: string, init?: RequestInit): Promise<AuthUser> {
 
 export const useAuthStore = defineStore('auth', () => {
   const user = ref<AuthUser | null>(null)
+  const profileImageVersion = ref<number | null>(null)
   const initialized = ref(false)
   const lastAuthErrorCode = ref<string | null>(null)
   const initializationError = ref('')
@@ -148,17 +154,45 @@ export const useAuthStore = defineStore('auth', () => {
     return currentUser
   }
 
-  async function logout() {
+  async function getCsrfToken(errorMessage: string) {
     // 쿠키 인증 상태를 바꾸는 요청에는 서버가 발급한 CSRF 토큰을 함께 보낸다.
     const csrfResponse = await fetch('/api/auth/csrf', { credentials: 'include' })
     const csrfBody = (await csrfResponse.json()) as { data?: { token?: string } }
     if (!csrfResponse.ok || !csrfBody.data?.token) {
-      throw new AuthApiError('로그아웃 보안 정보를 가져오지 못했습니다.', csrfResponse.status)
+      throw new AuthApiError(errorMessage, csrfResponse.status)
     }
+    return csrfBody.data.token
+  }
+
+  async function updateProfile(profile: Pick<AuthUser, 'nickname' | 'phoneNumber' | 'regionCode'>, photo: File | null) {
+    const requestGeneration = authGeneration
+    const assertCurrentSession = () => {
+      if (!user.value || requestGeneration !== authGeneration) {
+        throw new AuthApiError('로그인 정보가 변경됐어요. 다시 시도해 주세요.', 401)
+      }
+    }
+    const csrfToken = await getCsrfToken('프로필 저장에 필요한 보안 정보를 가져오지 못했어요.')
+    assertCurrentSession()
+    const body = new FormData()
+    body.append('profile', new Blob([JSON.stringify(profile)], { type: 'application/json' }))
+    if (photo) body.append('profileImage', photo)
+    const updatedUser = await requestUser(`${ME_URL}/profile`, {
+      method: 'PUT',
+      headers: { 'X-XSRF-TOKEN': csrfToken },
+      body,
+    })
+    assertCurrentSession()
+    invalidateSessionQueries()
+    user.value = updatedUser
+    if (photo) profileImageVersion.value = Math.max(Date.now(), (profileImageVersion.value ?? 0) + 1)
+  }
+
+  async function logout() {
+    const csrfToken = await getCsrfToken('로그아웃 보안 정보를 가져오지 못했습니다.')
     const response = await fetch(LOGOUT_URL, {
       method: 'POST',
       credentials: 'include',
-      headers: { 'X-XSRF-TOKEN': csrfBody.data.token },
+      headers: { 'X-XSRF-TOKEN': csrfToken },
     })
     if (!response.ok) {
       const body = await readBody(response)
@@ -182,5 +216,7 @@ export const useAuthStore = defineStore('auth', () => {
     login,
     logout,
     clearSession,
+    profileImageVersion,
+    updateProfile,
   }
 })
