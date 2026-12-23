@@ -1028,7 +1028,7 @@ it('병용 접수 재시도는 같은 키를 쓰고 완료된 조합의 후속 �
   await view.get('[role="alert"] button').trigger('click')
   await flushPromises()
   expect(requests[0]).toEqual({
-    mode: 'INTERACTION', text: '병용 확인', productIds: [11, 22], clientMessageId: expect.any(String),
+    mode: 'INTERACTION', text: '병용 확인', productIds: [11, 22], firstProductId: 22, clientMessageId: expect.any(String),
   })
   expect(requests[1]).toEqual(requests[0])
   const stream = TestEventSource.connections[0]!
@@ -1301,6 +1301,7 @@ it('다른 상담으로 이동하면 늦게 도착한 이전 방의 품목 정�
 })
 
 it.each([
+  { latest: [22, 11], expected: [11, 22] },
   { latest: [22, 33], expected: [11, 22] },
   { latest: [11, 22], expected: undefined },
 ])('다른 탭의 최신 판정 $latest 과 현재 선택이 다를 때만 두 ID를 다시 전송한다', async ({ latest, expected }) => {

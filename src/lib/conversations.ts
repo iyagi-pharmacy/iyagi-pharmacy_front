@@ -172,7 +172,7 @@ type ConsultationRequest =
   | { mode: 'SYMPTOM' }
   | { mode: 'PHOTO'; fileId?: number; selectedProductId?: number }
   // 두 ID를 생략하면 서버가 같은 방의 마지막 병용 판정을 사용한다.
-  | { mode: 'INTERACTION'; productIds?: [number, number] }
+  | { mode: 'INTERACTION'; productIds?: [number, number]; firstProductId?: number }
 
 export async function sendConsultationMessage(
   conversationId: string,

@@ -46,13 +46,13 @@ watch(interactionPair, pair => {
   }
   restoreNotice.value = ''
 })
-// 선택 순서와 무관하게 같은 조합을 식별하고, 유효한 두 품목만 전송한다.
+// 첫 번째·두 번째 약을 묻는 후속 질문을 위해 화면 선택 순서를 유지한다.
 const pairIds = computed<[number, number] | undefined>(() => {
   const [a, b] = interactionPair.value
   if (!a || !b || a.productId === b.productId) return
   const ids = [a.productId, b.productId]
   if (!ids.every(id => Number.isSafeInteger(id) && id > 0)) return
-  return a.productId < b.productId ? [a.productId, b.productId] : [b.productId, a.productId]
+  return [a.productId, b.productId]
 })
 let acceptedInteraction: { pair: string; jobId: number } | undefined
 let interactionSubmission: { pair: string; text: string; followUp: boolean; clientMessageId: string } | undefined
@@ -151,7 +151,7 @@ const interactionGroups = computed(() => {
         activeIndex = -1
         continue
       }
-      const key = [first.productId, second.productId].sort((a, b) => a - b).join(',')
+      const key = [first.productId, second.productId].join(',')
       if (key === previous) continue
       groups.set(index, pair)
       activeIndex = key === pairIds.value?.join(',') ? index : -1
@@ -169,7 +169,7 @@ function latestInteractionPair() {
   const reply = displayedMessages.value.find(row => row.from === 'ai' && row.jobId === jobId)
   if (reply?.status !== 'done') return
   const card = reply.cards?.find(isInteractionCard)
-  if (card) return [...card.productIds].sort((a, b) => a - b).join(',')
+  if (card) return card.productIds.join(',')
   // 카드가 없는 답변은 이 탭에서 접수한 동일 작업의 조합만 신뢰한다.
   return acceptedInteraction?.jobId === jobId ? acceptedInteraction.pair : undefined
 }
@@ -325,7 +325,7 @@ async function restoreInteraction(signal: AbortSignal) {
   if (!card) return
 
   // 저장 카드에는 ID만 있어 두 품목의 이름과 함량은 상세 API에서 확인한다.
-  const ids = [...card.productIds].sort((a, b) => a - b)
+  const ids = card.productIds
   const originalPair = interactionPair.value
   const loadDrug = async (id: number): Promise<Drug> => {
     const response = await fetch('/api/v1/drugs/' + id, { credentials: 'include', signal })
@@ -648,9 +648,15 @@ const send = async (chosenProductId?: number) => {
         interactionSubmission = { pair, text, followUp, clientMessageId: crypto.randomUUID() }
       }
     }
+    // 기존 DUR 요청은 작은 ID부터 전송하고 화면 순서가 다를 때만 첫 품목을 명시한다.
+    const reversed = ids && !followUp && ids[0] > ids[1]
     const result = await sendConsultationMessage(
       id,
-      ids ? { mode: 'INTERACTION', productIds: followUp ? undefined : ids }
+      ids ? {
+          mode: 'INTERACTION',
+          productIds: followUp ? undefined : reversed ? [ids[1], ids[0]] : ids,
+          firstProductId: reversed ? ids[0] : undefined,
+        }
         : isPhotoMode ? { mode: 'PHOTO', fileId: uploadedPhotoId, selectedProductId } : { mode: 'SYMPTOM' },
       text,
       interactionSubmission?.clientMessageId ?? photoSubmission?.clientMessageId ?? crypto.randomUUID(),
