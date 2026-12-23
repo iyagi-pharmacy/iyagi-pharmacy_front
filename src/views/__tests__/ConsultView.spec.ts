@@ -756,8 +756,9 @@ it('사진 첨부 이력이 있는 방에서만 재진입 후 텍스트 후속 �
 
 it.each([['PHOTO', ''], ['SYMPTOM', ''], ['PHOTO', '어떤 약인가요?']])('%s 상담에서 사진과 질문(%s)을 전송하고 실시간 후보를 선택한 뒤 품목 상세를 거쳐 같은 방에서 후속 질문을 보낸다', async (roomMode, question) => {
   const cards = [
-    { productId: 11, title: '품목11', description: '흰색' },
-    { productId: 22, title: '품목22', description: '노랑', matchedClues: [{ field: 'COLOR', value: '노랑' }] },
+    { productId: 11, title: '품목11', description: '흰색', pillImageUrl: 'https://untrusted.example/11' },
+    { productId: 22, title: '품목22', description: '노랑',
+      pillImageUrl: 'https://nedrug.mfds.go.kr/pbp/cmn/itemImageDownload/ref22', matchedClues: [{ field: 'COLOR', value: '노랑' }] },
   ]
   const file = new File(['photo'], '포장.png', { type: 'image/png' })
   vi.stubGlobal('URL', class extends URL {
@@ -822,6 +823,11 @@ it.each([['PHOTO', ''], ['SYMPTOM', ''], ['PHOTO', '어떤 약인가요?']])('%s
   await flushPromises()
   await view.get('#consult-message').setValue('이 약의 주의사항은?')
   expect(view.get('.result-card dl').text()).toContain('색상노랑')
+  expect(view.findAll('.official-pill-photo')).toHaveLength(1)
+  expect(view.get('.official-pill-photo').attributes('src')).toBe(cards[1]!.pillImageUrl)
+  expect(view.get('.official-pill-photo').attributes('referrerpolicy')).toBe('no-referrer')
+  await view.get('.official-pill-photo').trigger('error')
+  expect(view.get('.official-pill-photo').attributes('hidden')).toBeDefined()
   expect(view.findAll('.choose-drug')).toHaveLength(2)
   await view.findAll('.choose-drug')[1]!.trigger('click')
   await flushPromises()
@@ -839,6 +845,7 @@ it.each([['PHOTO', ''], ['SYMPTOM', ''], ['PHOTO', '어떤 약인가요?']])('%s
   await flushPromises()
   expect(router.currentRoute.value.fullPath).toBe(path)
   expect(view.find('.sent-photo').exists()).toBe(false)
+  expect(view.get('.official-pill-photo').attributes('alt')).toBe('품목22 식약처 등록 사진')
   expect(view.findAll('.choose-drug')[1]!.attributes('aria-pressed')).toBe('true')
   expect(view.get('.selected-drug').text()).toContain('품목22')
   expect(view.get('.message.user .sent-product').text()).toBe('품목22')
@@ -1093,6 +1100,35 @@ function durCard(result: string) {
     ],
   }
 }
+
+it('주성분 중복과 양쪽 허가 근거를 DUR 판정과 구분하고 이력에서 복원한다', async () => {
+  const review = {
+    sharedIngredients: ['시험성분'],
+    drugs: [11, 22].map(productId => ({
+      productId, name: '제품' + productId, ingredients: ['시험성분 ' + productId + 'mg'],
+      sourceUrl: 'https://nedrug.mfds.go.kr/' + productId, notices: ['주의 문단 ' + productId],
+    })),
+  }
+  vi.stubGlobal('fetch', vi.fn(async (url: string | URL) => {
+    if (String(url).includes('/drugs/')) return Response.json({ data: review.drugs.find(d => String(url).endsWith('/' + d.productId)) })
+    return Response.json({
+      conversationId: 55, mode: 'INTERACTION',
+      messages: [{ role: 'USER', messageId: 1, jobId: 1, text: '질문' },
+        { role: 'ASSISTANT', messageId: 2, jobId: 1, text: '두 약에 시험성분이 들어 있어요.' }],
+      results: [{ ...durCard('NO_RULE_FOUND'), messageId: 2, review }],
+    })
+  }))
+  const { view } = await openConsult('/consult?conversationId=55')
+  const card = view.get('.dur-card')
+  expect(card.text()).toContain('주성분 중복 · 시험성분')
+  expect(card.text()).toContain('주의 문단 11')
+  expect(card.text()).toContain('주의 문단 22')
+  expect(card.text()).toContain('시험성분 22mg')
+  expect(card.text()).toContain('금기가 확인되지 않았어요')
+  expect(card.text()).not.toContain('조회 근거')
+  expect(card.findAll('details a')).toHaveLength(2)
+  view.unmount()
+})
 
 it.each([
   ['RULE_MATCHED', '병용금기 규칙 확인'],
