@@ -2,12 +2,13 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import MedicationImage from '../components/MedicationImage.vue'
-import { medications, takenRecords } from '../data/mockData'
-
-import { createFamilyProfile, deleteMedication, getMedicationProfiles, getProfileMedications } from '../lib/medicationProfiles'
-import { hasMedicationEnded } from '../lib/medicationDates'
+import {
+  createFamilyProfile, deleteMedication, getMedicationProfiles, getNextDose, getProfileMedications,
+  markDoseTaken, MedicationApiError,
+} from '../lib/medicationProfiles'
+import { hasMedicationEnded, koreanDateString } from '../lib/medicationDates'
 import { useAuthStore } from '../stores/auth'
-import type { FamilyRelationship, MedicationProfileSummary, UserMedicationSummary } from '../types/contracts'
+import type { FamilyRelationship, MedicationDose, MedicationProfileSummary, UserMedicationSummary } from '../types/contracts'
 
 const relationships: Record<FamilyRelationship, string> = {
   PARENT: '부모',
@@ -40,9 +41,80 @@ const medicationRetry = ref(0)
 const deletingId = ref<number | null>(null)
 const expandedMedicationIds = ref(new Set<number>())
 const deletionError = ref('')
-const currentMedication = computed(() => medications.find((item) => item.profile === selectedProfile.value?.name && item.active))
-const recordKey = computed(() => `${selectedProfileId.value}:${currentMedication.value?.id ?? 'none'}:2026-12-09`)
-const taken = computed({ get: () => Boolean(takenRecords[recordKey.value]), set: (value) => { takenRecords[recordKey.value] = value } })
+const nextDose = ref<MedicationDose | null>(null)
+const doseLoading = ref(false)
+const doseSaving = ref(false)
+const doseError = ref('')
+const doseRetry = ref(0)
+const doseTime = new Intl.DateTimeFormat('ko-KR', {
+  timeZone: 'Asia/Seoul', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+})
+
+const doseDay = new Intl.DateTimeFormat('ko-KR', {
+  timeZone: 'Asia/Seoul', month: 'long', day: 'numeric', weekday: 'short',
+})
+const doseDate = computed(() => {
+  if (!nextDose.value) return null
+  const scheduled = new Date(nextDose.value.scheduledAt)
+  const day = koreanDateString(scheduled)
+  const now = new Date()
+  if (day === koreanDateString(now)) return { label: '오늘', today: true }
+  const tomorrow = koreanDateString(new Date(now.getTime() + 86_400_000))
+  return { label: day === tomorrow ? '내일' : doseDay.format(scheduled), today: false }
+})
+
+function refreshDose() {
+  if (!document.hidden && !doseSaving.value) doseRetry.value++
+}
+
+watch([selectedProfileId, medicationRetry, doseRetry], async ([profileId], _, onCleanup) => {
+  nextDose.value = null
+  doseError.value = ''
+  doseLoading.value = profileId !== null
+  if (profileId === null) return
+
+  const controller = new AbortController()
+  let timer: number | undefined
+  onCleanup(() => {
+    controller.abort()
+    window.clearTimeout(timer)
+  })
+  try {
+    const dose = await getNextDose(profileId, controller.signal)
+    if (controller.signal.aborted) return
+    nextDose.value = dose
+    // 알림 시각의 다음 분 또는 한국 시간 자정에 카드를 갱신한다.
+    const midnight = Date.parse(`${koreanDateString()}T00:00:00+09:00`) + 86_400_000
+    const refreshAt = dose ? Math.min(Date.parse(dose.scheduledAt) + 60_000, midnight) : midnight
+    timer = window.setTimeout(refreshDose, Math.max(1000, refreshAt - Date.now()))
+  } catch {
+    if (!controller.signal.aborted) doseError.value = '복약 일정을 불러오지 못했어요.'
+  } finally {
+    if (!controller.signal.aborted) doseLoading.value = false
+  }
+})
+
+async function takeDose() {
+  const profileId = selectedProfileId.value
+  const dose = nextDose.value
+  if (profileId === null || !dose || !doseDate.value?.today || doseSaving.value || doseLoading.value) return
+  doseSaving.value = true
+  doseError.value = ''
+  try {
+    await markDoseTaken(profileId, dose, request.signal)
+    if (!request.signal.aborted && selectedProfileId.value === profileId) doseRetry.value++
+  } catch (error) {
+    if (request.signal.aborted || selectedProfileId.value !== profileId) return
+    if (error instanceof MedicationApiError && error.code === 'STALE_DOSE') {
+      nextDose.value = null
+      doseError.value = error.message
+    } else {
+      doseError.value = '복용 기록을 저장하지 못했어요. 다시 시도해 주세요.'
+    }
+  } finally {
+    doseSaving.value = false
+  }
+}
 
 async function loadProfiles() {
   loading.value = true
@@ -140,8 +212,14 @@ watch([selectedProfileId, medicationRetry], async ([profileId], [previousProfile
   }
 })
 
-onMounted(loadProfiles)
-onUnmounted(() => request.abort())
+onMounted(() => {
+  document.addEventListener('visibilitychange', refreshDose)
+  void loadProfiles()
+})
+onUnmounted(() => {
+  document.removeEventListener('visibilitychange', refreshDose)
+  request.abort()
+})
 </script>
 
 <template>
@@ -179,9 +257,6 @@ onUnmounted(() => request.abort())
         <button class="btn" type="submit" :disabled="saving || loading">{{ saving ? '저장 중…' : '가족 저장' }}</button>
       </div>
     </form>
-    <section class="today-card">
-      <div><p class="eyebrow">오늘의 복약 일정</p><h2>{{ selectedName ? `${selectedName}님의 다음 알림` : '다음 알림' }}</h2><p>{{ currentMedication ? `${currentMedication.name} · ${currentMedication.schedule}` : '예정된 복약 일정이 없어요' }}</p></div><button class="btn btn--accent" :disabled="!currentMedication" @click="taken = !taken">{{ taken ? '복용 기록 완료' : '복용했어요' }}</button>
-    </section>
     <section class="medication-section">
       <div class="section-heading"><h2 class="section-title">등록한 복용약</h2><RouterLink :to="{ name: 'reminders' }">기기 알림 설정</RouterLink></div>
       <p v-if="deletionError" class="family-error" role="alert">{{ deletionError }}</p>
@@ -239,6 +314,22 @@ onUnmounted(() => request.abort())
         </article>
       </div>
     </section>
+    <section class="today-card">
+      <div aria-live="polite">
+        <p class="eyebrow">다가오는 복약 일정</p>
+        <h2>{{ selectedName ? `${selectedName}님의 다음 알림` : '다음 알림' }}</h2>
+        <p v-if="doseLoading || loading">복약 일정을 불러오는 중이에요.</p>
+        <p v-else-if="nextDose && doseDate">
+          {{ nextDose.medicationName }} · {{ doseDate.label }} <time :datetime="nextDose.scheduledAt">{{ doseTime.format(new Date(nextDose.scheduledAt)) }}</time>
+        </p>
+        <p v-else-if="!doseError && !listError">예정된 복약 일정이 없어요</p>
+        <p v-if="doseError" role="alert">{{ doseError }}</p>
+      </div>
+      <button v-if="doseError && !nextDose" class="btn btn--accent" type="button" @click="doseRetry++">다시 불러오기</button>
+      <button v-else class="btn btn--accent" type="button" :disabled="!doseDate?.today || doseSaving || loading" @click="takeDose">
+        {{ doseSaving ? '기록 중…' : '복용했어요' }}
+      </button>
+    </section>
     <section class="license-note panel"><strong>허가 자료의 사용기간과 보유 약의 유통기한은 달라요</strong><p>제품 허가 자료는 공식 품목 정보에서, 실제 보유 제품의 유통기한은 포장에 표시된 날짜로 관리합니다.</p></section>
     <div v-if="reminderOpen" class="modal-backdrop" @click.self="reminderOpen=false"><section class="reminder-modal" role="dialog" aria-modal="true" aria-labelledby="reminder-title"><button class="close" @click="reminderOpen=false">닫기</button><p class="eyebrow">복약 알림</p><h2 id="reminder-title">알림 시간과 대상을 정하세요</h2><div class="field"><label>복용 대상</label><select v-model="selectedProfileId" class="select"><option v-for="profile in profiles" :key="profile.profileId" :value="profile.profileId">{{ profileLabel(profile) }}</option></select></div><div class="field"><label>알림 시각</label><input class="input" type="time" value="20:00" /></div><div class="weekdays"><button v-for="day in ['월','화','수','목','금','토','일']" :key="day">{{ day }}</button></div><button class="btn btn--wide" @click="reminderOpen=false">알림 저장</button></section></div>
   </main>
@@ -252,9 +343,9 @@ onUnmounted(() => request.abort())
 .family-error,.profile-list-error p { color:var(--error-text); }
 .family-actions { display:flex; justify-content:flex-end; gap:8px; }
 .profile-list-error { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-bottom:18px; }
-.today-card { display:flex; align-items:center; justify-content:space-between; gap:24px; padding:28px; border-radius:18px; background:var(--brand); color:white; }.today-card h2 { margin-bottom:8px; }.today-card p { margin:0; color:#dccfbe; }
+.today-card { display:flex; align-items:center; justify-content:space-between; gap:24px; padding:28px; border-radius:18px; background:var(--brand); color:white; }.today-card > div { min-width: 0; }.today-card .btn { flex-shrink: 0; }.today-card h2 { margin-bottom:8px; }.today-card p { margin:0; color:#dccfbe; }
 .btn--accent:hover { background:#f6d788; color:#30221c; }.btn--accent:disabled { background:var(--disabled); color:var(--muted); }
-.medication-section { margin-top:40px; }
+.today-card { margin-top:40px; }
 .medication-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); align-items:start; gap:12px; }
 .medication-card { padding:12px; }
 .medication-card--ended { background:#f2f0eb; border-color:#d6d0c6; }

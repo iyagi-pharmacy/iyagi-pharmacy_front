@@ -76,6 +76,13 @@ export interface UserMedicationSummary {
   expiresOn: string | null
   status: MedicationStatus
 }
+export interface MedicationDose {
+  reminderId: number
+  medicationId: number
+  medicationName: string
+  scheduledAt: string
+}
+
 export interface MedicationReminder {
   reminderId: number
   medicationId: number

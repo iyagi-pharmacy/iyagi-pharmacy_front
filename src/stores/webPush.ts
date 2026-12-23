@@ -5,6 +5,8 @@ import {
   subscribeToPush, supportsWebPush, testPushSubscription, unsubscribePushForAccount, WebPushError,
 } from '../lib/webPush'
 
+export const TEST_PUSH_ACCEPTED_NOTICE = '푸시 서비스가 요청을 수락했어요. 기기의 알림을 확인해 주세요.'
+
 export const useWebPushStore = defineStore('webPush', () => {
   const subscriptionId = ref<number | null>(null)
   const browserSubscribed = ref(false)
@@ -132,7 +134,7 @@ export const useWebPushStore = defineStore('webPush', () => {
         }
         throw cause
       }
-      notice.value = '푸시 서비스가 요청을 수락했어요. 기기의 알림을 확인해 주세요.'
+      notice.value = TEST_PUSH_ACCEPTED_NOTICE
     })
   }
 

@@ -1,3 +1,12 @@
+self.addEventListener('install', (event) => {
+  // 기존 탭을 닫지 않아도 새 푸시 처리기를 활성화한다.
+  event.waitUntil(self.skipWaiting())
+})
+
+function isVisibleApp(client) {
+  return client.visibilityState === 'visible' && client.url.startsWith(self.registration.scope)
+}
+
 self.addEventListener('push', (event) => {
   let payload
   try {
@@ -35,6 +44,9 @@ self.addEventListener('notificationclick', (event) => {
   }
   event.waitUntil((async () => {
     const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
+    // 시스템 알림을 누르면 브라우저가 포커스를 잃을 수 있어 클릭 시점의 화면 표시 여부만 확인한다.
+    if (windows.some(isVisibleApp)) return
+
     const opened = windows.find((client) => client.url === destination.href)
     if (opened) return opened.focus()
     return self.clients.openWindow(destination.href)

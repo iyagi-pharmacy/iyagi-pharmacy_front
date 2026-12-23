@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { useWebPushStore } from '../stores/webPush'
+import { TEST_PUSH_ACCEPTED_NOTICE, useWebPushStore } from '../stores/webPush'
 
 const push = useWebPushStore()
 </script>
@@ -17,7 +17,12 @@ const push = useWebPushStore()
       <button v-if="push.browserSubscribed" class="btn btn--secondary" type="button" :disabled="push.busy" @click="push.disable()">알림 끄기</button>
     </div>
     <p v-if="push.error" class="push-error" role="alert">{{ push.error }}</p>
-    <p v-if="push.notice" class="helper" role="status">{{ push.notice }}</p>
+    <p v-if="push.notice" class="helper" role="status">
+      {{ push.notice }}
+      <span v-if="push.notice === TEST_PUSH_ACCEPTED_NOTICE" class="test-push-help">
+        <strong>알림이 오지 않나요?</strong> 시스템 설정에서 현재 사용 중인 브라우저의 알림을 허용해 주세요.
+      </span>
+    </p>
   </section>
 </template>
 
@@ -26,5 +31,7 @@ const push = useWebPushStore()
 .web-push-settings h2 { margin: 0 0 4px; font-size: 18px; }
 .push-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .push-actions button:disabled { opacity: .55; }
+.test-push-help { display: block; margin-top: 6px; word-break: keep-all; }
+.test-push-help strong { color: var(--text); }
 .push-error { margin: 0; color: var(--error-text); }
 </style>

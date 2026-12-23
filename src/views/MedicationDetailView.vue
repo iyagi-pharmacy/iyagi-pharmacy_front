@@ -74,7 +74,14 @@ watch([() => route.params.id, retry], async ([id], _previous, onCleanup) => {
 <style scoped>
 .details { margin-top: 20px; }
 .details header, .actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-.details h1 { margin: 0; }
+.details h1 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: clamp(22px, 3vw, 30px);
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
 .details dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin: 20px 0; }
 .details dt { color: var(--muted); }
 .details dd { margin: 3px 0 0; font-weight: 700; overflow-wrap: anywhere; }

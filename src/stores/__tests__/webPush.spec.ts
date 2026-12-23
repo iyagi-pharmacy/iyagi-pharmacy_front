@@ -1,4 +1,5 @@
-import { flushPromises } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
+import WebPushSettings from '../../components/WebPushSettings.vue'
 import { createPinia } from 'pinia'
 import { afterEach, expect, it, vi } from 'vitest'
 import { useAuthStore } from '../auth'
@@ -64,6 +65,8 @@ it('구독, 테스트 요청, 만료 복구, 계정 재연결과 로그아웃 �
   expect(browser.requestPermission).not.toHaveBeenCalled()
 
   await push.enable()
+  const settings = mount(WebPushSettings, { global: { plugins: [pinia] } })
+  expect(settings.find('.test-push-help').exists()).toBe(false)
   expect(browser.register).toHaveBeenCalledWith('/web-push-sw.js')
   expect(browser.subscribe).toHaveBeenCalledWith({ userVisibleOnly: true, applicationServerKey: new Uint8Array([1, 2, 3]) })
   expect(push.subscriptionId).toBe(7)
@@ -78,10 +81,13 @@ it('구독, 테스트 요청, 만료 복구, 계정 재연결과 로그아웃 �
     method: 'POST', credentials: 'include', headers: { 'X-XSRF-TOKEN': 'csrf' },
   })
   expect(push.notice).toContain('수락')
+  expect(settings.get('[role="status"] strong').text()).toBe('알림이 오지 않나요?')
+  expect(settings.get('.test-push-help').text()).toContain('시스템 설정에서 현재 사용 중인 브라우저의 알림을 허용해 주세요.')
 
   expired = true
   await push.sendTest()
   expect(push.error).toContain('만료')
+  expect(settings.find('.test-push-help').exists()).toBe(false)
   expect(await browser.getSubscription()).toBeNull()
   await push.enable()
   expect(browser.subscribe).toHaveBeenCalledTimes(2)
@@ -97,6 +103,8 @@ it('구독, 테스트 요청, 만료 복구, 계정 재연결과 로그아웃 �
   expect(push.subscriptionId).toBe(8)
   expect(browser.subscribe).toHaveBeenCalledTimes(2)
   await push.disable()
+  expect(settings.find('.test-push-help').exists()).toBe(false)
+  settings.unmount()
   expect(fetchMock).toHaveBeenLastCalledWith('/api/web-push/subscriptions/8', {
     method: 'DELETE', credentials: 'include', headers: { 'X-XSRF-TOKEN': 'csrf' },
   })
