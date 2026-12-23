@@ -13,6 +13,7 @@ export type DrugPair = [Drug | null, Drug | null]
 <script setup lang="ts">
 import { nextTick, onUnmounted, ref } from 'vue'
 
+defineProps<{ readOnly?: boolean }>()
 const pair = defineModel<DrugPair>({ required: true })
 const dialog = ref<HTMLDialogElement>()
 const field = ref<HTMLInputElement>()
@@ -83,30 +84,52 @@ function update(index: 0 | 1, drug: Drug | null) {
 </script>
 
 <template>
-  <section class="picker" aria-label="병용 확인 의약품">
-    <div v-for="index in [0, 1] as const" :key="index" class="row">
-      <span class="number">{{ index + 1 }}</span>
-      <div v-if="pair[index]" class="info">
-        <strong>{{ pair[index].name }}</strong>
-        <small>{{ details(pair[index]) }}</small>
-      </div>
-      <button
-        type="button"
-        :aria-label="index + 1 + '번 약 ' + (pair[index] ? '교체' : '검색')"
-        @click="open(index)"
-      >
-        {{ pair[index] ? '교체' : '의약품 검색' }}
-      </button>
-      <button
-        v-if="pair[index]"
-        type="button"
-        :aria-label="index + 1 + '번 약 삭제'"
-        @click="update(index, null)"
-      >
-        삭제
-      </button>
+  <section :class="readOnly ? 'past-pair' : 'picker'" aria-label="병용 확인 의약품">
+    <div class="cards">
+      <template v-for="index in [0, 1] as const" :key="index">
+        <span v-if="index === 1" class="plus" aria-hidden="true">+</span>
+        <div class="card" :class="{ selected: pair[index] }">
+          <div class="heading">
+            <span class="number" aria-hidden="true">
+              <svg v-if="pair[index]" viewBox="0 0 24 24">
+                <path d="m5 12 5 5 9-10" />
+              </svg>
+              <template v-else>{{ index + 1 }}</template>
+            </span>
+            {{ index === 0 ? '첫 번째 약' : '두 번째 약' }}
+          </div>
+          <div v-if="pair[index]" class="info">
+            <strong>{{ pair[index].name }}</strong>
+            <small>{{ details(pair[index]) }}</small>
+          </div>
+          <div v-if="!readOnly" class="actions">
+            <button
+              type="button"
+              :aria-label="index + 1 + '번 약 ' + (pair[index] ? '교체' : '검색')"
+              @click="open(index)"
+            >
+              <template v-if="pair[index]">교체</template>
+              <template v-else>
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <circle cx="10.5" cy="10.5" r="7" />
+                  <path d="m16 16 5 5" />
+                </svg>
+                약 이름으로 검색하기
+              </template>
+            </button>
+            <button
+              v-if="pair[index]"
+              type="button"
+              :aria-label="index + 1 + '번 약 삭제'"
+              @click="update(index, null)"
+            >
+              삭제
+            </button>
+          </div>
+        </div>
+      </template>
     </div>
-    <dialog ref="dialog" aria-labelledby="drug-search-title" @close="resetSearch">
+    <dialog v-if="!readOnly" ref="dialog" aria-labelledby="drug-search-title" @close="resetSearch">
       <header>
         <strong id="drug-search-title">{{ slot + 1 }}번 의약품 선택</strong>
         <button type="button" @click="dialog?.close()">닫기</button>
@@ -149,7 +172,104 @@ function update(index: 0 | 1, drug: Drug | null) {
 </template>
 
 <style scoped>
-.picker,
+.past-pair,
+.picker {
+  container-type: inline-size;
+  flex: none;
+}
+.cards {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  gap: 14px;
+}
+.plus {
+  place-self: center;
+  color: var(--muted);
+  font-size: 24px;
+  line-height: 1;
+}
+@container (max-width: 540px) {
+  .cards {
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+}
+.card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+.heading,
+.actions,
+.card button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.heading {
+  font-weight: 700;
+}
+.number {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--pending);
+  color: var(--pending-text);
+  font-size: 14px;
+}
+.card svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.card:not(.selected) button {
+  width: 100%;
+  justify-content: center;
+  background: var(--page);
+  border-style: dashed;
+  color: var(--muted);
+}
+.card:not(.selected) button::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 14px;
+}
+.card:not(.selected):is(:hover, :focus-within) {
+  border-color: var(--accent);
+  box-shadow: 0 4px 14px rgb(64 48 37 / 7%);
+}
+.card:not(.selected):is(:hover, :focus-within) button {
+  background: var(--pending);
+  color: var(--brand);
+}
+.card.selected {
+  background: var(--success);
+  border-color: #b7cbb5;
+}
+.selected .heading {
+  color: var(--success-text);
+}
+.selected .number {
+  background: var(--success-text);
+  color: white;
+}
+.selected button {
+  padding: 6px 14px;
+  font-size: 14px;
+}
+.selected button:hover {
+  border-color: var(--success-text);
+}
+.card,
 dialog {
   padding: 16px;
   border: 1px solid var(--border);
@@ -165,7 +285,6 @@ dialog {
 dialog::backdrop {
   background: rgb(0 0 0 / 35%);
 }
-.row,
 header,
 form {
   display: flex;
@@ -175,11 +294,12 @@ form {
 header {
   justify-content: space-between;
 }
-.row + .row,
 form {
   margin-top: 12px;
 }
-.number,
+dialog [role="status"] {
+  margin-top: 16px;
+}
 .result span {
   color: var(--brand);
   font-weight: 700;

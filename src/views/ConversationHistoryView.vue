@@ -21,8 +21,14 @@ import ConversationList from '../components/ConversationList.vue'
 <style scoped>
 .title-row {
   display: flex;
+  align-items: center;
   justify-content: space-between;
   gap: 20px;
+}
+.title-row .btn {
+  min-height: 40px;
+  padding-inline: 16px;
+  white-space: nowrap;
 }
 .history {
   display: grid;

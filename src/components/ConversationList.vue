@@ -191,8 +191,11 @@ onUnmounted(() => {
       <p>이전 대화가 없어요.</p>
       <RouterLink v-if="!compact" class="btn" to="/consult">새 상담 시작</RouterLink>
     </div>
-    <button v-else-if="!compact && nextCursor" type="button" @click="loadConversations">
+    <button v-else-if="!compact && nextCursor" class="load-more" type="button" @click="loadConversations">
       더 보기
+      <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none">
+        <path d="m4 6 4 4 4-4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+      </svg>
     </button>
   </div>
 </template>
@@ -201,6 +204,25 @@ onUnmounted(() => {
 .conversation-list {
   display: grid;
   gap: 12px;
+}
+.load-more {
+  justify-self: center;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 16px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 600;
+  transition: color 150ms ease;
+}
+.load-more:is(:hover, :focus-visible) {
+  color: var(--brand);
+  text-decoration: underline;
+  text-underline-offset: 4px;
 }
 
 .room-entry, .rename {

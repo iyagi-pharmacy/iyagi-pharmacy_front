@@ -212,6 +212,15 @@ it.each(['/consult?mode=photo', '/consult?mode=interaction'])(
   },
 )
 
+it.each(['symptom', 'photo', 'interaction'])('%s 상담에 AI 프로필과 입력창 안내를 표시한다', async mode => {
+  const { view } = await openConsult('/consult?mode=' + mode)
+  const profile = view.get('.ai-profile')
+  expect(profile.text()).toBe('이약이 AI')
+  expect(view.get('.message.ai').attributes('aria-labelledby')).toBe(profile.attributes('id'))
+  expect(view.get('.chat-input .consult-notice').text()).toContain('의사 또는 약사와 상담해 주세요.')
+  view.unmount()
+})
+
 it('연결 또는 답변 완료 시 서버 이력을 갱신하고 중복 말풍선을 만들지 않는다', async () => {
   const history: [string, string][] = [['USER', '첫 질문']]
   const fetchMock = vi.fn(() => Promise.resolve(historyResponse(12, history)))
@@ -229,6 +238,9 @@ it('연결 또는 답변 완료 시 서버 이력을 갱신하고 중복 말풍�
   history.push(['USER', '후속 질문'], ['ASSISTANT', '다음 답변'])
   stream.dispatchEvent(new Event('done'))
   await flushPromises()
+  expect(view.findAll('.ai-profile + .message.ai')).toHaveLength(2)
+  expect(view.find('.ai-profile + .message.user').exists()).toBe(false)
+  expect(view.findAll('.consult-notice')).toHaveLength(1)
   stream.dispatchEvent(new Event('done'))
   await flushPromises()
   expect(view.findAll('.message').map((item) => item.text())).toEqual(
@@ -563,7 +575,11 @@ it('허용한 사진만 미리 보고 교체 실패 시 기존 사진을 유지�
     static revokeObjectURL = revokePreview
   })
   const { view } = await openConsult('/consult?mode=photo')
-  const picker = view.get('#consult-photo')
+  const picker = view.get<HTMLInputElement>('.chat-input #consult-photo')
+  const openPicker = vi.spyOn(picker.element, 'click')
+  expect(view.find('.chat-input [aria-label="사진 첨부"] svg').exists()).toBe(true)
+  await view.get('.camera').trigger('click')
+  expect(openPicker).toHaveBeenCalledOnce()
   async function choose(file: File) {
     Object.defineProperty(picker.element, 'files', { configurable: true, value: [file] })
     await picker.trigger('change')
@@ -574,9 +590,13 @@ it('허용한 사진만 미리 보고 교체 실패 시 기존 사진을 유지�
     ['third.png', 'image/png'], ['last.webp', 'image/webp'],
   ] as const) {
     await choose(new File(['photo'], name, { type }))
-    expect(view.get('.photo-preview').attributes('src')).toBe('blob:' + name)
+    expect(view.get('.chat-input .photo-preview').attributes('src')).toBe('blob:' + name)
   }
   expect(revokePreview).toHaveBeenCalledTimes(3)
+  await view.get('[aria-label="사진 교체"]').trigger('click')
+  expect(openPicker).toHaveBeenCalledTimes(2)
+  await picker.trigger('cancel')
+  expect(view.get('.chat-input .photo-name').text()).toBe('last.webp')
 
   const oversized = new File([], 'large.png', { type: 'image/png' })
   Object.defineProperty(oversized, 'size', { value: 10 * 1024 * 1024 + 1 })
@@ -587,8 +607,8 @@ it('허용한 사진만 미리 보고 교체 실패 시 기존 사진을 유지�
   ] as const) {
     await choose(file)
     expect(view.get('[role="alert"]').text()).toContain(notice)
-    expect(view.get('.photo-preview').attributes('src')).toBe('blob:last.webp')
-    expect(view.get('.file-copy strong').text()).toBe('last.webp')
+    expect(view.get('.chat-input .photo-preview').attributes('src')).toBe('blob:last.webp')
+    expect(view.get('.chat-input .photo-name').text()).toBe('last.webp')
   }
   expect(view.get('.send').attributes('disabled')).toBeUndefined()
   await view.get('button[aria-label="last.webp 삭제"]').trigger('click')
@@ -731,7 +751,7 @@ it('사진 첨부 이력이 있는 방에서만 재진입 후 텍스트 후속 �
   view.unmount()
 })
 
-it.each(['PHOTO', 'SYMPTOM'])('%s 상담에서 사진을 전송하고 실시간 후보를 선택한 뒤 품목 상세를 거쳐 같은 방에서 후속 질문을 보낸다', async (roomMode) => {
+it.each([['PHOTO', ''], ['SYMPTOM', ''], ['PHOTO', '어떤 약인가요?']])('%s 상담에서 사진과 질문(%s)을 전송하고 실시간 후보를 선택한 뒤 품목 상세를 거쳐 같은 방에서 후속 질문을 보낸다', async (roomMode, question) => {
   const cards = [
     { productId: 11, title: '품목11', description: '흰색' },
     { productId: 22, title: '품목22', description: '노랑', matchedClues: [{ field: 'COLOR', value: '노랑' }] },
@@ -784,13 +804,14 @@ it.each(['PHOTO', 'SYMPTOM'])('%s 상담에서 사진을 전송하고 실시간 
   await router.push(path)
   const view = mount(RouterView, { global: { plugins: [router], stubs: { ConversationList: true } } })
   await flushPromises()
+  await view.get('#consult-message').setValue(question)
   if (roomMode === 'SYMPTOM') await view.get('button[aria-label="사진 첨부"]').trigger('click')
   const picker = view.get('#consult-photo')
   Object.defineProperty(picker.element, 'files', { value: [file] })
   await picker.trigger('change')
   await view.get('form').trigger('submit')
   await flushPromises()
-  expect(requests).toEqual([{ mode: 'PHOTO', fileId: 25, text: '', clientMessageId: expect.any(String) }])
+  expect(requests).toEqual([{ mode: 'PHOTO', fileId: 25, text: question, clientMessageId: expect.any(String) }])
   expect(view.find('.choose-drug').exists()).toBe(false)
   const stream = TestEventSource.connections[0]!
   emitReply(stream, 'result', 1, { cards })
@@ -942,6 +963,7 @@ it('병용 상담에서 품목 ID로 중복을 막고 두 약을 교체하거나
     expect.anything(),
   )
   await first[0]!.trigger('click')
+  expect(view.find('.interaction-check').exists()).toBe(false)
   expect(view.get('.send').attributes('disabled')).toBeDefined()
   const second = await search('2번 약 검색')
   expect(second[0]!.attributes('disabled')).toBeDefined()
@@ -952,6 +974,7 @@ it('병용 상담에서 품목 ID로 중복을 막고 두 약을 교체하거나
   await replacement[2]!.trigger('click')
   expect(view.get('.picker .info').text()).toContain('제조사33')
   await view.get('[aria-label="2번 약 삭제"]').trigger('click')
+  expect(view.find('.interaction-check').exists()).toBe(false)
   expect(view.findAll('.picker .info')).toHaveLength(1)
   expect(view.get('.send').attributes('disabled')).toBeDefined()
   expect(fetchMock).toHaveBeenCalledTimes(3)
@@ -980,7 +1003,9 @@ it('병용 접수 재시도는 같은 키를 쓰고 완료된 조합의 후속 �
   }))
   const { view, router } = await openConsult('/consult?mode=interaction')
   const choose = (id: number) => {
-    view.getComponent({ name: 'InteractionDrugPicker' }).vm.$emit('update:modelValue', [
+    const picker = view.findAllComponents({ name: 'InteractionDrugPicker' })
+      .find(component => component.classes().includes('picker'))
+    picker!.vm.$emit('update:modelValue', [
       { productId: 22, name: '가정' }, { productId: id, name: '나정' },
     ])
   }
@@ -1005,6 +1030,9 @@ it('병용 접수 재시도는 같은 키를 쓰고 완료된 조합의 후속 �
   emitReply(stream, 'done', 1)
   await flushPromises()
   expect(view.text()).toContain('판정 답변')
+  expect(view.findAll('.picker, .message.user, .message.ai').slice(-3).map(row => row.classes()[0]))
+    .toEqual(['picker', 'message', 'message'])
+  expect(view.find('.interaction-check').exists()).toBe(false)
   await submit('근거가 뭔가요?')
   expect(requests[2]).toEqual({
     mode: 'INTERACTION', text: '근거가 뭔가요?', clientMessageId: expect.any(String),
@@ -1012,14 +1040,36 @@ it('병용 접수 재시도는 같은 키를 쓰고 완료된 조합의 후속 �
   expect(requests[2]!.clientMessageId).not.toBe(requests[1]!.clientMessageId)
   emitReply(stream, 'done', 2)
   await flushPromises()
+  expect(view.findAll('.picker, .past-pair')).toHaveLength(1)
   choose(33)
   await submit('다른 조합')
+  expect(view.findAll('.past-pair, .message.user, .picker').map(row => row.classes()[0]))
+    .toEqual(['past-pair', 'message', 'message', 'picker', 'message'])
+  expect(view.find('.past-pair button').exists()).toBe(false)
   expect(requests[3]?.productIds).toEqual([22, 33])
   emitReply(stream, 'error', 3, { message: '분석 실패' })
   await flushPromises()
   await submit('다른 조합')
   expect(requests[4]?.productIds).toEqual([22, 33])
   expect(requests[4]!.clientMessageId).not.toBe(requests[3]!.clientMessageId)
+  emitReply(stream, 'done', 4)
+  await flushPromises()
+  choose(44)
+  await flushPromises()
+  await view.get('.interaction-check').trigger('click')
+  await flushPromises()
+  expect(requests[5]).toMatchObject({
+    mode: 'INTERACTION', text: '이 두 약을 함께 복용해도 될까요?', productIds: [22, 44],
+  })
+  expect(view.get('.interaction-check').attributes('disabled')).toBeDefined()
+  emitReply(stream, 'done', 5)
+  await flushPromises()
+  expect(view.find('.interaction-check').exists()).toBe(false)
+  choose(55)
+  await view.get('#consult-message').setValue('직접 작성한 질문')
+  await view.get('.interaction-check').trigger('click')
+  await flushPromises()
+  expect(requests[6]).toMatchObject({ text: '직접 작성한 질문', productIds: [22, 55] })
   expect(rooms).toEqual([{ mode: 'INTERACTION' }])
   expect(TestEventSource.connections).toHaveLength(1)
   view.unmount()
@@ -1159,6 +1209,35 @@ it('잘못된 병용 조합과 알 수 없는 판정은 저장 이력과 실시�
   expect(view.findAll('.dur-card')).toHaveLength(1)
   expect(view.get('.dur-card').text()).toContain('병용 판정 불가')
   expect(view.find('.result-card').exists()).toBe(false)
+  view.unmount()
+})
+
+it('병용 상담 재진입 시 조합별로 선택 카드, 질문, DUR 답변 순서를 복원한다', async () => {
+  const loaded: number[] = []
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url === '/api/v1/ai/conversations/55') return Response.json({
+      conversationId: 55, mode: 'INTERACTION',
+      messages: [
+        { role: 'USER', messageId: 1, jobId: 1, text: '첫 질문' },
+        { role: 'ASSISTANT', messageId: 2, jobId: 1, text: '첫 답변' },
+        { role: 'USER', messageId: 3, jobId: 3, text: '두 번째 질문' },
+        { role: 'ASSISTANT', messageId: 4, jobId: 3, text: '두 번째 답변' },
+      ],
+      results: [
+        { ...durCard('RULE_MATCHED'), messageId: 2 },
+        { ...durCard('NO_RULE_FOUND'), messageId: 4, productIds: [22, 33] },
+      ],
+    })
+    const productId = Number(url.split('/').pop())
+    loaded.push(productId)
+    return Response.json({ data: { productId, name: '제품' + productId } })
+  }))
+  const { view } = await openConsult('/consult?conversationId=55')
+  expect(loaded.sort()).toEqual([11, 22, 33])
+  expect(view.findAll('.past-pair, .picker, .message.user, .dur-card').map(row => row.classes()[0]))
+    .toEqual(['past-pair', 'message', 'dur-card', 'picker', 'message', 'dur-card'])
+  expect(view.findAll('.past-pair .info').map(row => row.text())).toEqual(['제품11', '제품22'])
+  expect(view.findAll('.picker .info').map(row => row.text())).toEqual(['제품22', '제품33'])
   view.unmount()
 })
 
