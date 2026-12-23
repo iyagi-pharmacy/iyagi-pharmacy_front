@@ -230,6 +230,10 @@ function clearSentPhotos() {
 }
 onUnmounted(clearSentPhotos)
 
+function waitingText(photo?: boolean) {
+  return photo ? '사진 분석 중…' : '답변 작성 중…'
+}
+
 // 미리보기 URL은 현재 사진에서만 사용하고 교체·삭제·화면 이탈 시 해제한다.
 watch(selectedPhoto, (file, _, onCleanup) => {
   const url = file ? URL.createObjectURL(file) : ''
@@ -825,7 +829,15 @@ async function retryPhoto(jobId?: number) {
                 </template>
                 <template v-else>{{ item.from === 'ai' ? formatConsultationText(item.text) : item.text }}</template>
               </p>
-              <small v-if="item.status === 'streaming'" role="status">{{ item.hasPhoto ? '사진 분석 중…' : '답변 작성 중…' }}</small>
+              <small v-if="item.status === 'streaming'" class="waiting" role="status">
+                <span class="waiting-label">{{ waitingText(item.hasPhoto) }}</span>
+                <span aria-hidden="true"><span
+                  v-for="(letter, offset) in waitingText(item.hasPhoto)"
+                  :key="offset"
+                  class="waiting-letter"
+                  :style="{ animationDelay: offset * 90 + 'ms' }"
+                >{{ letter }}</span></span>
+              </small>
               <small v-if="item.from === 'ai' && item.hasPhoto && item.status === 'done'" role="status">
                 {{ item.cards?.length ? '사진 분석 완료' : '사진 분석 완료 · 식별 후보가 없어요.' }}
               </small>
@@ -1149,6 +1161,26 @@ async function retryPhoto(jobId?: number) {
   display: block;
   margin-bottom: 5px;
   font-weight: 700;
+}
+.waiting-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.waiting-letter {
+  display: inline-block;
+  white-space: pre;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .waiting-letter {
+    animation: waiting-wave 1.6s ease-in-out infinite;
+  }
+}
+@keyframes waiting-wave {
+  0%, 45%, 100% { transform: translateY(0); opacity: .75; }
+  20% { transform: translateY(-3px); opacity: 1; }
 }
 .message.ai {
   align-self: flex-start;

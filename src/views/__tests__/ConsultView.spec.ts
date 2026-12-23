@@ -505,6 +505,7 @@ it('세 번째 질문의 완료 이벤트를 놓쳐도 저장된 답변을 복�
     await view.get('form').trigger('submit')
     await flushPromises()
     expect(view.text()).toContain('답변 작성 중')
+    expect(view.get('.waiting [aria-hidden="true"]').text()).toBe('답변 작성 중…')
     history.push(['ASSISTANT', '셋째 답변', 5])
     await vi.advanceTimersByTimeAsync(5000)
     await flushPromises()
@@ -680,6 +681,7 @@ it.each([['pill.JPG', 'image/jpeg'], ['pill.webp', 'image/webp']])('%s 사진 �
   expect(view.find('.photo-preview').exists()).toBe(false)
   const stream = TestEventSource.connections[0]!
   expect(view.text()).toContain('사진 분석 중')
+  expect(view.get('.waiting [aria-hidden="true"]').text()).toBe('사진 분석 중…')
   expect(view.get('.message.user .sent-photo').attributes('src')).toBe('blob:photo')
   emitReply(stream, 'error', 1, { message: '사진 분석 실패' })
   await flushPromises()
