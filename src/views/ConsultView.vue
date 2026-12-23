@@ -194,6 +194,7 @@ const photoTypes: Record<string, string> = {
 
 // 완료된 업로드와 전송 키를 보관해 접수 응답이 끊겨도 같은 사진을 중복 접수하지 않는다.
 const clueLabels: Record<string, string> = {
+  OCR_VARIANT: '각인 판독 차이', SIMILAR: '일치 수준', PILL: '낱알', MANUFACTURER: '제조사',
   IMPRINT: '각인', SHAPE: '모양', COLOR: '색상', LINE: '분할선', PRODUCT_NAME: '품목명', STRENGTH: '함량',
 }
 // 현재 방의 마지막 사진만 보관해 분석 실패 시 검증된 파일로 새 작업을 접수한다.
