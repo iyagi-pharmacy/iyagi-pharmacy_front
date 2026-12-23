@@ -1,0 +1,10 @@
+{
+  "extends": "./tsconfig.app.json",
+  "include": ["env.d.ts", "src/**/*", "src/**/*.vue"],
+  // 앱 설정에서 제외한 테스트 파일의 타입 검사를 위한 제외 목록 초기화
+  "exclude": [],
+  "compilerOptions": {
+    // 앱 타입 검사 캐시와의 충돌 방지를 위한 별도 캐시 파일 지정
+    "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.vitest.tsbuildinfo"
+  }
+}

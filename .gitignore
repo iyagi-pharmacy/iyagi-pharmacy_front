@@ -34,6 +34,11 @@ coverage
 
 # Vitest
 __screenshots__/
+.vitest/
 
 # Vite
 *.timestamp-*-*.mjs
+
+.env
+.env.*
+!.env.example
