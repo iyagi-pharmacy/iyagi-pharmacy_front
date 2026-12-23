@@ -46,13 +46,13 @@ watch(interactionPair, pair => {
   }
   restoreNotice.value = ''
 })
-// 선택 순서와 무관하게 같은 조합을 식별하고, 유효한 두 품목만 전송한다.
+// 첫 번째·두 번째 약을 묻는 후속 질문을 위해 화면 선택 순서를 유지한다.
 const pairIds = computed<[number, number] | undefined>(() => {
   const [a, b] = interactionPair.value
   if (!a || !b || a.productId === b.productId) return
   const ids = [a.productId, b.productId]
   if (!ids.every(id => Number.isSafeInteger(id) && id > 0)) return
-  return a.productId < b.productId ? [a.productId, b.productId] : [b.productId, a.productId]
+  return [a.productId, b.productId]
 })
 let acceptedInteraction: { pair: string; jobId: number } | undefined
 let interactionSubmission: { pair: string; text: string; followUp: boolean; clientMessageId: string } | undefined
@@ -60,6 +60,7 @@ const conversationMode = ref<ConsultationType>('symptom')
 const currentId = ref('')
 type ChatMessage = ConsultationMessage & {
   hasPhoto?: boolean
+  productLabel?: string
   selectedProductId?: number | null
   replyErrorCode?: string | null
   messageId?: number
@@ -112,7 +113,14 @@ const displayedMessages = computed(() => {
       rows.push({ from: 'ai', ...job, hasPhoto: message.hasPhoto })
     }
   }
-  return rows
+  // 각 질문 직전의 사진 후보로만 이름을 복원한다. 이후 직접 입력한 질문은 그대로 둔다.
+  let candidates: ReplyCard[] = []
+  return rows.map(row => {
+    if (row.hasPhoto) candidates = row.from === 'ai' ? row.cards ?? [] : []
+    if (row.from !== 'user' || !row.selectedProductId || row.text !== '이 약의 기본 정보를 알려주세요.') return row
+    const product = candidates.find(card => card.productId === row.selectedProductId)
+    return product ? { ...row, productLabel: product.title } : row
+  })
 })
 function historyDrug(productId: number): Drug {
   return drugs.value.get(productId) ?? {
@@ -143,7 +151,7 @@ const interactionGroups = computed(() => {
         activeIndex = -1
         continue
       }
-      const key = [first.productId, second.productId].sort((a, b) => a - b).join(',')
+      const key = [first.productId, second.productId].join(',')
       if (key === previous) continue
       groups.set(index, pair)
       activeIndex = key === pairIds.value?.join(',') ? index : -1
@@ -161,7 +169,7 @@ function latestInteractionPair() {
   const reply = displayedMessages.value.find(row => row.from === 'ai' && row.jobId === jobId)
   if (reply?.status !== 'done') return
   const card = reply.cards?.find(isInteractionCard)
-  if (card) return [...card.productIds].sort((a, b) => a - b).join(',')
+  if (card) return card.productIds.join(',')
   // 카드가 없는 답변은 이 탭에서 접수한 동일 작업의 조합만 신뢰한다.
   return acceptedInteraction?.jobId === jobId ? acceptedInteraction.pair : undefined
 }
@@ -186,6 +194,7 @@ const photoTypes: Record<string, string> = {
 
 // 완료된 업로드와 전송 키를 보관해 접수 응답이 끊겨도 같은 사진을 중복 접수하지 않는다.
 const clueLabels: Record<string, string> = {
+  OCR_VARIANT: '각인 판독 차이', SIMILAR: '일치 수준', PILL: '낱알', MANUFACTURER: '제조사',
   IMPRINT: '각인', SHAPE: '모양', COLOR: '색상', LINE: '분할선', PRODUCT_NAME: '품목명', STRENGTH: '함량',
 }
 // 현재 방의 마지막 사진만 보관해 분석 실패 시 검증된 파일로 새 작업을 접수한다.
@@ -213,6 +222,18 @@ const selectedProduct = computed(() => {
 const canSendPhotoMessage = computed(() =>
   Boolean(selectedPhoto.value || (hasAcceptedPhoto.value && input.value.trim())),
 )
+
+// 전송된 사진은 현재 방의 메시지 ID에만 연결하며, 입력창 미리보기와 수명을 분리한다.
+const sentPhotos = ref(new Map<number, string>())
+function clearSentPhotos() {
+  for (const url of sentPhotos.value.values()) URL.revokeObjectURL(url)
+  sentPhotos.value.clear()
+}
+onUnmounted(clearSentPhotos)
+
+function waitingText(photo?: boolean) {
+  return photo ? '사진 분석 중…' : '답변 작성 중…'
+}
 
 // 미리보기 URL은 현재 사진에서만 사용하고 교체·삭제·화면 이탈 시 해제한다.
 watch(selectedPhoto, (file, _, onCleanup) => {
@@ -304,7 +325,7 @@ async function restoreInteraction(signal: AbortSignal) {
   if (!card) return
 
   // 저장 카드에는 ID만 있어 두 품목의 이름과 함량은 상세 API에서 확인한다.
-  const ids = [...card.productIds].sort((a, b) => a - b)
+  const ids = card.productIds
   const originalPair = interactionPair.value
   const loadDrug = async (id: number): Promise<Drug> => {
     const response = await fetch('/api/v1/drugs/' + id, { credentials: 'include', signal })
@@ -450,6 +471,7 @@ watch(
     detailError.value = ''
 
     onPhoto(null)
+    clearSentPhotos()
     lastPhoto.value = undefined
     // 다른 상담에 이전에 선택한 두 품목이 따라가지 않도록 한다.
     drugs.value.clear()
@@ -626,9 +648,15 @@ const send = async (chosenProductId?: number) => {
         interactionSubmission = { pair, text, followUp, clientMessageId: crypto.randomUUID() }
       }
     }
+    // 기존 DUR 요청은 작은 ID부터 전송하고 화면 순서가 다를 때만 첫 품목을 명시한다.
+    const reversed = ids && !followUp && ids[0] > ids[1]
     const result = await sendConsultationMessage(
       id,
-      ids ? { mode: 'INTERACTION', productIds: followUp ? undefined : ids }
+      ids ? {
+          mode: 'INTERACTION',
+          productIds: followUp ? undefined : reversed ? [ids[1], ids[0]] : ids,
+          firstProductId: reversed ? ids[0] : undefined,
+        }
         : isPhotoMode ? { mode: 'PHOTO', fileId: uploadedPhotoId, selectedProductId } : { mode: 'SYMPTOM' },
       text,
       interactionSubmission?.clientMessageId ?? photoSubmission?.clientMessageId ?? crypto.randomUUID(),
@@ -654,6 +682,9 @@ const send = async (chosenProductId?: number) => {
     jobs.value.set(result.jobId, reply)
     if (!chosenProductId) input.value = ''
     if (photo && uploadedPhotoId !== undefined) {
+      if (!sentPhotos.value.has(accepted.messageId)) {
+        sentPhotos.value.set(accepted.messageId, URL.createObjectURL(photo))
+      }
       conversationMode.value = 'photo'
       lastPhoto.value = { file: photo, fileId: uploadedPhotoId, jobId: result.jobId, text }
     }
@@ -792,10 +823,28 @@ async function retryPhoto(jobId?: number) {
               이약이 AI
             </div>
             <article class="message" :class="item.from" :aria-labelledby="item.from === 'ai' ? 'ai-profile-' + index : undefined">
-              <p v-if="item.text">
-                {{ item.from === 'ai' ? formatConsultationText(item.text) : item.text }}
+              <p v-if="item.text || (item.from === 'user' && item.hasPhoto)">
+                <img
+                  v-if="item.from === 'user' && item.messageId && sentPhotos.has(item.messageId)"
+                  class="sent-photo"
+                  :src="sentPhotos.get(item.messageId)"
+                  alt="전송한 약 사진"
+                />
+                <template v-if="item.productLabel">
+                  <strong class="sent-product">{{ item.productLabel }}</strong>
+                  기본 정보를 알려주세요.
+                </template>
+                <template v-else>{{ item.from === 'ai' ? formatConsultationText(item.text) : item.text }}</template>
               </p>
-              <small v-if="item.status === 'streaming'" role="status">{{ item.hasPhoto ? '사진 분석 중…' : '답변 작성 중…' }}</small>
+              <small v-if="item.status === 'streaming'" class="waiting" role="status">
+                <span class="waiting-label">{{ waitingText(item.hasPhoto) }}</span>
+                <span aria-hidden="true"><span
+                  v-for="(letter, offset) in waitingText(item.hasPhoto)"
+                  :key="offset"
+                  class="waiting-letter"
+                  :style="{ animationDelay: offset * 90 + 'ms' }"
+                >{{ letter }}</span></span>
+              </small>
               <small v-if="item.from === 'ai' && item.hasPhoto && item.status === 'done'" role="status">
                 {{ item.cards?.length ? '사진 분석 완료' : '사진 분석 완료 · 식별 후보가 없어요.' }}
               </small>
@@ -1106,6 +1155,39 @@ async function retryPhoto(jobId?: number) {
 }
 .message.user p {
   background: var(--pending);
+}
+.sent-photo {
+  display: block;
+  width: min(220px, 100%);
+  max-height: 240px;
+  object-fit: contain;
+  margin: 0 0 10px auto;
+  border-radius: 9px;
+}
+.sent-product {
+  display: block;
+  margin-bottom: 5px;
+  font-weight: 700;
+}
+.waiting-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.waiting-letter {
+  display: inline-block;
+  white-space: pre;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .waiting-letter {
+    animation: waiting-wave 1.6s ease-in-out infinite;
+  }
+}
+@keyframes waiting-wave {
+  0%, 45%, 100% { transform: translateY(0); opacity: .75; }
+  20% { transform: translateY(-3px); opacity: 1; }
 }
 .message.ai {
   align-self: flex-start;

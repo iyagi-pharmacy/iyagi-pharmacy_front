@@ -505,6 +505,7 @@ it('세 번째 질문의 완료 이벤트를 놓쳐도 저장된 답변을 복�
     await view.get('form').trigger('submit')
     await flushPromises()
     expect(view.text()).toContain('답변 작성 중')
+    expect(view.get('.waiting [aria-hidden="true"]').text()).toBe('답변 작성 중…')
     history.push(['ASSISTANT', '셋째 답변', 5])
     await vi.advanceTimersByTimeAsync(5000)
     await flushPromises()
@@ -680,6 +681,8 @@ it.each([['pill.JPG', 'image/jpeg'], ['pill.webp', 'image/webp']])('%s 사진 �
   expect(view.find('.photo-preview').exists()).toBe(false)
   const stream = TestEventSource.connections[0]!
   expect(view.text()).toContain('사진 분석 중')
+  expect(view.get('.waiting [aria-hidden="true"]').text()).toBe('사진 분석 중…')
+  expect(view.get('.message.user .sent-photo').attributes('src')).toBe('blob:photo')
   emitReply(stream, 'error', 1, { message: '사진 분석 실패' })
   await flushPromises()
   expect(view.get('.message.ai [role="alert"]').text()).toBe('사진 분석 실패')
@@ -778,7 +781,7 @@ it.each([['PHOTO', ''], ['SYMPTOM', ''], ['PHOTO', '어떤 약인가요?']])('%s
     } })
     if (url === '/api/v1/ai/conversations/12/messages') {
       requests.push(JSON.parse(String(options.body)))
-      return acceptedMessageResponse(requests.length * 2 - 1, String(requests.at(-1)?.text || '기본 정보'))
+      return acceptedMessageResponse(requests.length * 2 - 1, String(requests.at(-1)?.text || '이 약의 기본 정보를 알려주세요.'))
     }
     expect(url).toBe('/api/v1/ai/conversations/12')
     // 선택 전에는 저장된 후보를 비워 두어 카드가 실제 SSE result 경로에서만 나타나게 한다.
@@ -787,7 +790,7 @@ it.each([['PHOTO', ''], ['SYMPTOM', ''], ['PHOTO', '어떤 약인가요?']])('%s
       messages: requests.length < 2 ? [] : [
         { role: 'USER', messageId: 1, jobId: 1, text: '사진', attachments: [{ fileName: '사진' }] },
         { role: 'ASSISTANT', messageId: 2, jobId: 1, text: '후보' },
-        { role: 'USER', messageId: 3, jobId: 3, text: '기본 정보', selectedProductId: 22 },
+        { role: 'USER', messageId: 3, jobId: 3, text: '이 약의 기본 정보를 알려주세요.', selectedProductId: 22 },
         { role: 'ASSISTANT', messageId: 4, jobId: 3, text: '공식 설명' },
       ],
       results: requests.length < 2 ? [] : cards.map(card => ({ ...card, messageId: 2 })),
@@ -824,7 +827,9 @@ it.each([['PHOTO', ''], ['SYMPTOM', ''], ['PHOTO', '어떤 약인가요?']])('%s
   await flushPromises()
   expect(requests[1]).toEqual({ mode: 'PHOTO', selectedProductId: 22, text: '', clientMessageId: expect.any(String) })
   expect(view.get('.selected-drug').text()).toContain('품목22')
+  expect(view.get('.message.user .sent-product').text()).toBe('품목22')
   expect((view.get('#consult-message').element as HTMLInputElement).value).toBe('이 약의 주의사항은?')
+  expect(view.get('.sent-photo').attributes('src')).toBe('blob:photo')
   await view.findAll('.result-card')[1]!.get('a').trigger('click')
   await flushPromises()
   expect(router.currentRoute.value.fullPath).toBe('/drugs/22?conversationId=12')
@@ -833,8 +838,10 @@ it.each([['PHOTO', ''], ['SYMPTOM', ''], ['PHOTO', '어떤 약인가요?']])('%s
   await view.get('.actions a').trigger('click')
   await flushPromises()
   expect(router.currentRoute.value.fullPath).toBe(path)
+  expect(view.find('.sent-photo').exists()).toBe(false)
   expect(view.findAll('.choose-drug')[1]!.attributes('aria-pressed')).toBe('true')
   expect(view.get('.selected-drug').text()).toContain('품목22')
+  expect(view.get('.message.user .sent-product').text()).toBe('품목22')
   await view.get('#consult-message').setValue('주의사항을 알려주세요')
   await view.get('form').trigger('submit')
   await flushPromises()
@@ -1021,7 +1028,7 @@ it('병용 접수 재시도는 같은 키를 쓰고 완료된 조합의 후속 �
   await view.get('[role="alert"] button').trigger('click')
   await flushPromises()
   expect(requests[0]).toEqual({
-    mode: 'INTERACTION', text: '병용 확인', productIds: [11, 22], clientMessageId: expect.any(String),
+    mode: 'INTERACTION', text: '병용 확인', productIds: [11, 22], firstProductId: 22, clientMessageId: expect.any(String),
   })
   expect(requests[1]).toEqual(requests[0])
   const stream = TestEventSource.connections[0]!
@@ -1294,6 +1301,7 @@ it('다른 상담으로 이동하면 늦게 도착한 이전 방의 품목 정�
 })
 
 it.each([
+  { latest: [22, 11], expected: [11, 22] },
   { latest: [22, 33], expected: [11, 22] },
   { latest: [11, 22], expected: undefined },
 ])('다른 탭의 최신 판정 $latest 과 현재 선택이 다를 때만 두 ID를 다시 전송한다', async ({ latest, expected }) => {
