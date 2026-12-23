@@ -19,7 +19,6 @@ import {
 import { formatConsultationText } from '../lib/consultationText'
 import InteractionResultCard from '../components/InteractionResultCard.vue'
 import InteractionDrugPicker, { type DrugPair } from '../components/InteractionDrugPicker.vue'
-import FilePicker from '../components/FilePicker.vue'
 import { conversations, type ConsultationMessage, type ConsultationType } from '../data/mockData'
 import ConversationList from '../components/ConversationList.vue'
 
@@ -175,7 +174,7 @@ const needsPair = computed(() => mode.value === 'interaction' && !pairIds.value)
 const showInteractionCheck = computed(() =>
   mode.value === 'interaction' && pairIds.value && pairIds.value.join(',') !== latestInteractionPair(),
 )
-const photoPicker = ref<InstanceType<typeof FilePicker> | null>(null)
+const photoPicker = ref<HTMLInputElement | null>(null)
 const photoError = ref('')
 const photoPreviewUrl = ref('')
 const photoTypes: Record<string, string> = {
@@ -540,19 +539,22 @@ function onPhoto(file: File | null) {
     }
   }
   // 교체에 실패하면 파일명과 미리보기 모두 기존 사진을 유지한다.
-  if (photoError.value) {
-    photoPicker.value?.restore(selectedPhoto.value)
-    return
-  }
+  if (photoError.value) return
   uploadedPhotoId = undefined
   photoSubmission = undefined
   selectedPhoto.value = file
-  if (!file) photoPicker.value?.restore(null)
+}
+function choosePhoto(event: Event) {
+  const picker = event.target as HTMLInputElement
+  const file = picker.files?.[0]
+  // 같은 파일을 다시 선택해도 change 이벤트가 발생하도록 초기화한다.
+  picker.value = ''
+  if (file) onPhoto(file)
 }
 const openPhotoPicker = async () => {
   if (!selectedServerId.value && mode.value !== 'photo') await selectMode('photo')
   await nextTick()
-  document.getElementById('consult-photo')?.click()
+  photoPicker.value?.click()
 }
 
 function checkInteraction() {
@@ -675,7 +677,6 @@ const send = async (chosenProductId?: number) => {
 async function retryPhoto(jobId?: number) {
   const previous = lastPhoto.value
   if (!previous || previous.jobId !== jobId || selectedPhoto.value || input.value.trim()) return
-  photoPicker.value?.restore(previous.file)
   onPhoto(previous.file)
   uploadedPhotoId = previous.fileId
   input.value = previous.text
@@ -766,20 +767,6 @@ async function retryPhoto(jobId?: number) {
             <!-- 생성에 실패하면 입력창에 남은 질문으로 다시 시도한다. -->
             <button type="button" @click="send(photoSubmission?.text === '' ? photoSubmission.selectedProductId : undefined)">다시 시도</button>
           </div>
-          <fieldset v-if="selectedServerId || mode === 'photo'" v-show="mode === 'photo' || photoError" class="photo-request" :disabled="creating">
-            <strong>{{ hasAcceptedPhoto ? '약 사진 추가' : '약 사진을 올려주세요' }}</strong>
-            <p>낱알, 포장 또는 처방전 사진에서 식별 후보를 찾아요.</p>
-            <FilePicker
-              id="consult-photo"
-              ref="photoPicker"
-              accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
-              hint="JPG, JPEG, PNG, WebP · 10MB 이하 한 장"
-              :initial-name="selectedPhoto?.name"
-              @change="onPhoto"
-            />
-            <p v-if="photoError" role="alert">{{ photoError }}</p>
-            <img v-if="photoPreviewUrl" class="photo-preview" :src="photoPreviewUrl" alt="선택한 약 사진 미리보기" />
-          </fieldset>
           <template
             v-for="(item, index) in displayedMessages"
             :key="item.messageId ?? (item.jobId ? 'job-' + item.jobId : 'demo-' + index)"
@@ -885,16 +872,50 @@ async function retryPhoto(jobId?: number) {
         </div>
       </div>
       <form v-if="hasSelectedType" class="chat-input" :class="{ 'interaction-input': mode === 'interaction' }" @submit.prevent="send()">
-        <button
-          type="button"
-          v-if="mode !== 'interaction'"
-          aria-label="사진 첨부"
-          :disabled="creating || answering || roomUnavailable"
-          @click="openPhotoPicker"
-        >
-          사진</button
-        ><label class="sr-only" for="consult-message">상담 메시지</label
-        ><input
+        <template v-if="mode !== 'interaction'">
+          <input
+            id="consult-photo"
+            ref="photoPicker"
+            type="file"
+            hidden
+            accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
+            :disabled="creating || answering || roomUnavailable"
+            @change="choosePhoto"
+          />
+          <div v-if="selectedPhoto && photoPreviewUrl" class="photo-attachment">
+            <span class="photo-name">{{ selectedPhoto.name }}</span>
+            <div class="photo-thumbnail">
+              <img class="photo-preview" :src="photoPreviewUrl" alt="선택한 약 사진 미리보기" />
+              <button
+                type="button"
+                class="file-remove"
+                :aria-label="selectedPhoto.name + ' 삭제'"
+                :disabled="creating"
+                @click="onPhoto(null)"
+              >
+                <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="m4 4 8 8M4 12l8-8" />
+                </svg>
+              </button>
+            </div>
+          </div>
+          <p v-if="photoError" class="photo-error" role="alert">{{ photoError }}</p>
+          <button
+            type="button"
+            class="camera"
+            :aria-label="selectedPhoto ? '사진 교체' : '사진 첨부'"
+            title="JPG, JPEG, PNG, WebP · 10MB 이하 한 장"
+            :disabled="creating || answering || roomUnavailable"
+            @click="openPhotoPicker"
+          >
+            <svg width="23" height="23" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M4 6.5h3L9 3.5h6l2 3h3a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8.5a2 2 0 0 1 2-2Z" />
+              <circle cx="12" cy="13" r="4" />
+            </svg>
+          </button>
+        </template>
+        <label class="sr-only" for="consult-message">상담 메시지</label>
+        <input
           id="consult-message"
           v-model="input"
           :readonly="creating || roomUnavailable"
@@ -902,7 +923,9 @@ async function retryPhoto(jobId?: number) {
             mode === 'interaction'
               ? '병용에 관한 질문을 입력하세요'
               : mode === 'photo'
-                ? (hasAcceptedPhoto ? '후속 질문을 입력하거나 사진을 추가하세요' : '첫 질문에는 사진을 첨부해 주세요')
+                ? selectedPhoto
+                  ? '질문 추가 (선택)'
+                  : (hasAcceptedPhoto ? '후속 질문을 입력하거나 사진을 추가하세요' : '첫 질문에는 사진을 첨부해 주세요')
                 : '증상이나 약 이름을 입력하세요'
           "
         /><button class="send" type="submit" :disabled="needsPair || creating || answering || roomUnavailable || (mode === 'photo' ? !canSendPhotoMessage : !input.trim())">
@@ -1038,23 +1061,6 @@ async function retryPhoto(jobId?: number) {
   overflow-anchor: none;
   background: #faf4e6;
 }
-.photo-request {
-  display: grid;
-  gap: 8px;
-  padding: 18px;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  background: var(--raised);
-}
-.photo-preview {
-  max-width: 100%;
-  max-height: 180px;
-  border-radius: 8px;
-}
-.photo-request p {
-  margin: 0;
-  color: var(--muted);
-}
 .message {
   display: flex;
   min-width: 0;
@@ -1160,6 +1166,77 @@ h2 { overflow-wrap: anywhere; }
   border-radius: 8px;
   background: var(--tinted);
   font-weight: 700;
+}
+.photo-attachment,
+.photo-error {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+.photo-attachment {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 6px 4px 4px;
+}
+.photo-thumbnail {
+  position: relative;
+  flex: none;
+}
+.photo-preview {
+  display: block;
+  width: 76px;
+  height: 76px;
+  object-fit: contain;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--page);
+}
+.photo-name {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  color: var(--muted);
+}
+.photo-error {
+  margin: 0;
+  font-size: 14px;
+  color: var(--error-text);
+}
+.chat-input .camera,
+.chat-input .file-remove {
+  display: grid;
+  place-items: center;
+  padding: 0;
+}
+.chat-input .camera {
+  width: 42px;
+  border-color: transparent;
+  border-radius: 50%;
+  color: var(--brand);
+}
+.chat-input .camera:enabled:hover {
+  background: var(--pending);
+}
+.chat-input .file-remove {
+  position: absolute;
+  top: -8px;
+  right: -8px;
+  width: 26px;
+  min-height: 26px;
+  border: 2px solid var(--raised);
+  border-radius: 50%;
+  background: var(--brand);
+  color: white;
+}
+.chat-input svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 .chat-input .send {
   border-color: var(--brand);

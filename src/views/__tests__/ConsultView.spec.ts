@@ -563,7 +563,11 @@ it('허용한 사진만 미리 보고 교체 실패 시 기존 사진을 유지�
     static revokeObjectURL = revokePreview
   })
   const { view } = await openConsult('/consult?mode=photo')
-  const picker = view.get('#consult-photo')
+  const picker = view.get<HTMLInputElement>('.chat-input #consult-photo')
+  const openPicker = vi.spyOn(picker.element, 'click')
+  expect(view.find('.chat-input [aria-label="사진 첨부"] svg').exists()).toBe(true)
+  await view.get('.camera').trigger('click')
+  expect(openPicker).toHaveBeenCalledOnce()
   async function choose(file: File) {
     Object.defineProperty(picker.element, 'files', { configurable: true, value: [file] })
     await picker.trigger('change')
@@ -574,9 +578,13 @@ it('허용한 사진만 미리 보고 교체 실패 시 기존 사진을 유지�
     ['third.png', 'image/png'], ['last.webp', 'image/webp'],
   ] as const) {
     await choose(new File(['photo'], name, { type }))
-    expect(view.get('.photo-preview').attributes('src')).toBe('blob:' + name)
+    expect(view.get('.chat-input .photo-preview').attributes('src')).toBe('blob:' + name)
   }
   expect(revokePreview).toHaveBeenCalledTimes(3)
+  await view.get('[aria-label="사진 교체"]').trigger('click')
+  expect(openPicker).toHaveBeenCalledTimes(2)
+  await picker.trigger('cancel')
+  expect(view.get('.chat-input .photo-name').text()).toBe('last.webp')
 
   const oversized = new File([], 'large.png', { type: 'image/png' })
   Object.defineProperty(oversized, 'size', { value: 10 * 1024 * 1024 + 1 })
@@ -587,8 +595,8 @@ it('허용한 사진만 미리 보고 교체 실패 시 기존 사진을 유지�
   ] as const) {
     await choose(file)
     expect(view.get('[role="alert"]').text()).toContain(notice)
-    expect(view.get('.photo-preview').attributes('src')).toBe('blob:last.webp')
-    expect(view.get('.file-copy strong').text()).toBe('last.webp')
+    expect(view.get('.chat-input .photo-preview').attributes('src')).toBe('blob:last.webp')
+    expect(view.get('.chat-input .photo-name').text()).toBe('last.webp')
   }
   expect(view.get('.send').attributes('disabled')).toBeUndefined()
   await view.get('button[aria-label="last.webp 삭제"]').trigger('click')
@@ -731,7 +739,7 @@ it('사진 첨부 이력이 있는 방에서만 재진입 후 텍스트 후속 �
   view.unmount()
 })
 
-it.each(['PHOTO', 'SYMPTOM'])('%s 상담에서 사진을 전송하고 실시간 후보를 선택한 뒤 품목 상세를 거쳐 같은 방에서 후속 질문을 보낸다', async (roomMode) => {
+it.each([['PHOTO', ''], ['SYMPTOM', ''], ['PHOTO', '어떤 약인가요?']])('%s 상담에서 사진과 질문(%s)을 전송하고 실시간 후보를 선택한 뒤 품목 상세를 거쳐 같은 방에서 후속 질문을 보낸다', async (roomMode, question) => {
   const cards = [
     { productId: 11, title: '품목11', description: '흰색' },
     { productId: 22, title: '품목22', description: '노랑', matchedClues: [{ field: 'COLOR', value: '노랑' }] },
@@ -784,13 +792,14 @@ it.each(['PHOTO', 'SYMPTOM'])('%s 상담에서 사진을 전송하고 실시간 
   await router.push(path)
   const view = mount(RouterView, { global: { plugins: [router], stubs: { ConversationList: true } } })
   await flushPromises()
+  await view.get('#consult-message').setValue(question)
   if (roomMode === 'SYMPTOM') await view.get('button[aria-label="사진 첨부"]').trigger('click')
   const picker = view.get('#consult-photo')
   Object.defineProperty(picker.element, 'files', { value: [file] })
   await picker.trigger('change')
   await view.get('form').trigger('submit')
   await flushPromises()
-  expect(requests).toEqual([{ mode: 'PHOTO', fileId: 25, text: '', clientMessageId: expect.any(String) }])
+  expect(requests).toEqual([{ mode: 'PHOTO', fileId: 25, text: question, clientMessageId: expect.any(String) }])
   expect(view.find('.choose-drug').exists()).toBe(false)
   const stream = TestEventSource.connections[0]!
   emitReply(stream, 'result', 1, { cards })
