@@ -756,8 +756,9 @@ it('사진 첨부 이력이 있는 방에서만 재진입 후 텍스트 후속 �
 
 it.each([['PHOTO', ''], ['SYMPTOM', ''], ['PHOTO', '어떤 약인가요?']])('%s 상담에서 사진과 질문(%s)을 전송하고 실시간 후보를 선택한 뒤 품목 상세를 거쳐 같은 방에서 후속 질문을 보낸다', async (roomMode, question) => {
   const cards = [
-    { productId: 11, title: '품목11', description: '흰색' },
-    { productId: 22, title: '품목22', description: '노랑', matchedClues: [{ field: 'COLOR', value: '노랑' }] },
+    { productId: 11, title: '품목11', description: '흰색', pillImageUrl: 'https://untrusted.example/11' },
+    { productId: 22, title: '품목22', description: '노랑',
+      pillImageUrl: 'https://nedrug.mfds.go.kr/pbp/cmn/itemImageDownload/ref22', matchedClues: [{ field: 'COLOR', value: '노랑' }] },
   ]
   const file = new File(['photo'], '포장.png', { type: 'image/png' })
   vi.stubGlobal('URL', class extends URL {
@@ -822,6 +823,11 @@ it.each([['PHOTO', ''], ['SYMPTOM', ''], ['PHOTO', '어떤 약인가요?']])('%s
   await flushPromises()
   await view.get('#consult-message').setValue('이 약의 주의사항은?')
   expect(view.get('.result-card dl').text()).toContain('색상노랑')
+  expect(view.findAll('.official-pill-photo')).toHaveLength(1)
+  expect(view.get('.official-pill-photo').attributes('src')).toBe(cards[1]!.pillImageUrl)
+  expect(view.get('.official-pill-photo').attributes('referrerpolicy')).toBe('no-referrer')
+  await view.get('.official-pill-photo').trigger('error')
+  expect(view.get('.official-pill-photo').attributes('hidden')).toBeDefined()
   expect(view.findAll('.choose-drug')).toHaveLength(2)
   await view.findAll('.choose-drug')[1]!.trigger('click')
   await flushPromises()
@@ -839,6 +845,7 @@ it.each([['PHOTO', ''], ['SYMPTOM', ''], ['PHOTO', '어떤 약인가요?']])('%s
   await flushPromises()
   expect(router.currentRoute.value.fullPath).toBe(path)
   expect(view.find('.sent-photo').exists()).toBe(false)
+  expect(view.get('.official-pill-photo').attributes('alt')).toBe('품목22 식약처 등록 사진')
   expect(view.findAll('.choose-drug')[1]!.attributes('aria-pressed')).toBe('true')
   expect(view.get('.selected-drug').text()).toContain('품목22')
   expect(view.get('.message.user .sent-product').text()).toBe('품목22')

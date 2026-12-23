@@ -193,7 +193,13 @@ const photoTypes: Record<string, string> = {
 }
 
 // 완료된 업로드와 전송 키를 보관해 접수 응답이 끊겨도 같은 사진을 중복 접수하지 않는다.
+function officialPhoto(card: ReplyCard) {
+  const url = card.pillImageUrl
+  if (typeof url === 'string' && /^https:\/\/nedrug\.mfds\.go\.kr\/pbp\/cmn\/itemImageDownload\/[a-zA-Z0-9_-]{1,160}$/.test(url)) return url
+}
+
 const clueLabels: Record<string, string> = {
+  DIFFERENCE: '다시 확인할 점',
   OCR_VARIANT: '각인 판독 차이', SIMILAR: '일치 수준', PILL: '낱알', MANUFACTURER: '제조사',
   IMPRINT: '각인', SHAPE: '모양', COLOR: '색상', LINE: '분할선', PRODUCT_NAME: '품목명', STRENGTH: '함량',
 }
@@ -861,6 +867,16 @@ async function retryPhoto(jobId?: number) {
                 <div v-else class="result-card">
                   <strong>{{ card.title }}</strong
                   >
+                  <img
+                    v-if="officialPhoto(card)"
+                    :key="card.pillImageUrl ?? undefined"
+                    class="official-pill-photo"
+                    :src="officialPhoto(card)"
+                    :alt="card.title + ' 식약처 등록 사진'"
+                    referrerpolicy="no-referrer"
+                    loading="lazy"
+                    @error="($event.target as HTMLImageElement).hidden = true"
+                  />
                   <dl v-if="card.matchedClues?.length">
                     <div v-for="(clue, clueIndex) in card.matchedClues" :key="clueIndex">
                       <dt>{{ clueLabels[clue.field] ?? clue.field }}</dt><dd>{{ clue.value }}</dd>
@@ -1228,6 +1244,14 @@ h2 { overflow-wrap: anywhere; }
 .choose-drug[aria-pressed='true'] {
   background: var(--tinted);
   color: var(--brand);
+}
+.official-pill-photo {
+  width: 100%;
+  max-width: 360px;
+  max-height: 210px;
+  object-fit: contain;
+  border-radius: 8px;
+  justify-self: center;
 }
 .result-card dl {
   display: grid;

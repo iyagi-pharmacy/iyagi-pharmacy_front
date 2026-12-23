@@ -2,6 +2,7 @@
 export interface ReplyCard {
   type?: string | null
   productId?: number | null
+  pillImageUrl?: string | null
   matchedClues?: { field: string; value: string }[] | null
   title: string
   description: string
