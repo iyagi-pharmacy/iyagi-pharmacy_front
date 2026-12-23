@@ -60,6 +60,7 @@ const conversationMode = ref<ConsultationType>('symptom')
 const currentId = ref('')
 type ChatMessage = ConsultationMessage & {
   hasPhoto?: boolean
+  productLabel?: string
   selectedProductId?: number | null
   replyErrorCode?: string | null
   messageId?: number
@@ -112,7 +113,14 @@ const displayedMessages = computed(() => {
       rows.push({ from: 'ai', ...job, hasPhoto: message.hasPhoto })
     }
   }
-  return rows
+  // 각 질문 직전의 사진 후보로만 이름을 복원한다. 이후 직접 입력한 질문은 그대로 둔다.
+  let candidates: ReplyCard[] = []
+  return rows.map(row => {
+    if (row.hasPhoto) candidates = row.from === 'ai' ? row.cards ?? [] : []
+    if (row.from !== 'user' || !row.selectedProductId || row.text !== '이 약의 기본 정보를 알려주세요.') return row
+    const product = candidates.find(card => card.productId === row.selectedProductId)
+    return product ? { ...row, productLabel: product.title } : row
+  })
 })
 function historyDrug(productId: number): Drug {
   return drugs.value.get(productId) ?? {
@@ -213,6 +221,14 @@ const selectedProduct = computed(() => {
 const canSendPhotoMessage = computed(() =>
   Boolean(selectedPhoto.value || (hasAcceptedPhoto.value && input.value.trim())),
 )
+
+// 전송된 사진은 현재 방의 메시지 ID에만 연결하며, 입력창 미리보기와 수명을 분리한다.
+const sentPhotos = ref(new Map<number, string>())
+function clearSentPhotos() {
+  for (const url of sentPhotos.value.values()) URL.revokeObjectURL(url)
+  sentPhotos.value.clear()
+}
+onUnmounted(clearSentPhotos)
 
 // 미리보기 URL은 현재 사진에서만 사용하고 교체·삭제·화면 이탈 시 해제한다.
 watch(selectedPhoto, (file, _, onCleanup) => {
@@ -450,6 +466,7 @@ watch(
     detailError.value = ''
 
     onPhoto(null)
+    clearSentPhotos()
     lastPhoto.value = undefined
     // 다른 상담에 이전에 선택한 두 품목이 따라가지 않도록 한다.
     drugs.value.clear()
@@ -654,6 +671,9 @@ const send = async (chosenProductId?: number) => {
     jobs.value.set(result.jobId, reply)
     if (!chosenProductId) input.value = ''
     if (photo && uploadedPhotoId !== undefined) {
+      if (!sentPhotos.value.has(accepted.messageId)) {
+        sentPhotos.value.set(accepted.messageId, URL.createObjectURL(photo))
+      }
       conversationMode.value = 'photo'
       lastPhoto.value = { file: photo, fileId: uploadedPhotoId, jobId: result.jobId, text }
     }
@@ -792,8 +812,18 @@ async function retryPhoto(jobId?: number) {
               이약이 AI
             </div>
             <article class="message" :class="item.from" :aria-labelledby="item.from === 'ai' ? 'ai-profile-' + index : undefined">
-              <p v-if="item.text">
-                {{ item.from === 'ai' ? formatConsultationText(item.text) : item.text }}
+              <p v-if="item.text || (item.from === 'user' && item.hasPhoto)">
+                <img
+                  v-if="item.from === 'user' && item.messageId && sentPhotos.has(item.messageId)"
+                  class="sent-photo"
+                  :src="sentPhotos.get(item.messageId)"
+                  alt="전송한 약 사진"
+                />
+                <template v-if="item.productLabel">
+                  <strong class="sent-product">{{ item.productLabel }}</strong>
+                  기본 정보를 알려주세요.
+                </template>
+                <template v-else>{{ item.from === 'ai' ? formatConsultationText(item.text) : item.text }}</template>
               </p>
               <small v-if="item.status === 'streaming'" role="status">{{ item.hasPhoto ? '사진 분석 중…' : '답변 작성 중…' }}</small>
               <small v-if="item.from === 'ai' && item.hasPhoto && item.status === 'done'" role="status">
@@ -1106,6 +1136,19 @@ async function retryPhoto(jobId?: number) {
 }
 .message.user p {
   background: var(--pending);
+}
+.sent-photo {
+  display: block;
+  width: min(220px, 100%);
+  max-height: 240px;
+  object-fit: contain;
+  margin: 0 0 10px auto;
+  border-radius: 9px;
+}
+.sent-product {
+  display: block;
+  margin-bottom: 5px;
+  font-weight: 700;
 }
 .message.ai {
   align-self: flex-start;
