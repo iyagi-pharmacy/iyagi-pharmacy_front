@@ -35,12 +35,15 @@ const greeting = (type: ConsultationType): ConsultationMessage => ({
         : '안녕하세요. 어떤 증상이 가장 불편한가요? 증상이 시작된 시점도 함께 알려주세요.',
 })
 const interactionPair = ref<DrugPair>([null, null])
-const drugNames = ref(new Map<number, string>())
+type Drug = NonNullable<DrugPair[number]>
+const drugs = ref(new Map<number, Drug>())
+const drugNames = computed(() => new Map([...drugs.value].map(([id, drug]) => [id, drug.name])))
+const submittedPairs = ref(new Map<number, DrugPair>())
 const restoreNotice = ref('')
 watch(interactionPair, pair => {
   // 선택을 바꿔도 이전 판정에는 당시 품목명이 남도록 ID별로 보관한다.
   for (const drug of pair) {
-    if (drug) drugNames.value.set(drug.productId, drug.name)
+    if (drug) drugs.value.set(drug.productId, drug)
   }
   restoreNotice.value = ''
 })
@@ -112,6 +115,45 @@ const displayedMessages = computed(() => {
   }
   return rows
 })
+function historyDrug(productId: number): Drug {
+  return drugs.value.get(productId) ?? {
+    productId, name: '품목 #' + productId, manufacturer: null, dosageForm: null, strength: null,
+  }
+}
+
+// 같은 조합의 후속 질문은 첫 질문 위의 카드를 공유한다.
+const interactionGroups = computed(() => {
+  const groups = new Map<number, DrugPair>()
+  let activeIndex = -1
+  let previous = ''
+  if (mode.value === 'interaction') {
+    const rows = displayedMessages.value
+    for (const [index, question] of rows.entries()) {
+      if (question.from !== 'user' || question.messageId === undefined) continue
+      const reply = rows[index + 1]
+      const card = reply?.from === 'ai' && reply.jobId === (question.jobId ?? question.messageId)
+        ? reply.cards?.find(isInteractionCard) : undefined
+      let pair = submittedPairs.value.get(question.messageId)
+      if (!pair && card) {
+        const [a, b] = card.productIds
+        pair = [historyDrug(a), historyDrug(b)]
+      }
+      const [first, second] = pair ?? []
+      if (!pair || !first || !second) {
+        previous = ''
+        activeIndex = -1
+        continue
+      }
+      const key = [first.productId, second.productId].sort((a, b) => a - b).join(',')
+      if (key === previous) continue
+      groups.set(index, pair)
+      activeIndex = key === pairIds.value?.join(',') ? index : -1
+      previous = key
+    }
+  }
+  return { groups, activeIndex }
+})
+
 // 다른 탭의 판정도 이력에 병합되므로 답변 완료 순서가 아닌 최신 질문의 작업을 기준으로 삼는다.
 function latestInteractionPair() {
   const question = [...messages.value].reverse().find(row => row.from === 'user')
@@ -130,6 +172,9 @@ const input = ref(typeof route.query.q === 'string' ? route.query.q : '')
 const selectedPhoto = ref<File | null>(null)
 const mode = computed(() => selectedPhoto.value ? 'photo' : conversationMode.value)
 const needsPair = computed(() => mode.value === 'interaction' && !pairIds.value)
+const showInteractionCheck = computed(() =>
+  mode.value === 'interaction' && pairIds.value && pairIds.value.join(',') !== latestInteractionPair(),
+)
 const photoPicker = ref<InstanceType<typeof FilePicker> | null>(null)
 const photoError = ref('')
 const photoPreviewUrl = ref('')
@@ -262,17 +307,33 @@ async function restoreInteraction(signal: AbortSignal) {
   // 저장 카드에는 ID만 있어 두 품목의 이름과 함량은 상세 API에서 확인한다.
   const ids = [...card.productIds].sort((a, b) => a - b)
   const originalPair = interactionPair.value
+  const loadDrug = async (id: number): Promise<Drug> => {
+    const response = await fetch('/api/v1/drugs/' + id, { credentials: 'include', signal })
+    if (!response.ok) throw new Error()
+    const { data } = await response.json()
+    if (data?.productId !== id || typeof data.name !== 'string' || !data.name.trim()) throw new Error()
+    return {
+      productId: id, name: data.name, manufacturer: data.manufacturer,
+      dosageForm: data.dosageForm, strength: data.strength,
+    }
+  }
+  // 이전 조합의 중복 품목은 한 번만 조회하고 최신 조합 복원을 기다리게 하지 않는다.
+  const previousIds = new Set(messages.value.flatMap(row =>
+    row.cards?.filter(isInteractionCard).flatMap(result => result.productIds) ?? [],
+  ))
+  for (const id of ids) previousIds.delete(id)
+  for (const id of previousIds) {
+    void loadDrug(id).then(drug => {
+      if (!signal.aborted) drugs.value.set(id, drug)
+    }).catch(() => {
+      // 지난 품목을 찾지 못해도 저장된 DUR 판정과 출처는 유지한다.
+    })
+  }
   try {
-    const [first, second] = await Promise.all(ids.map(async id => {
-      const response = await fetch('/api/v1/drugs/' + id, { credentials: 'include', signal })
-      if (!response.ok) throw new Error()
-      const { data } = await response.json()
-      if (data?.productId !== id || typeof data.name !== 'string' || !data.name.trim()) throw new Error()
-      return {
-        productId: id, name: data.name, manufacturer: data.manufacturer,
-        dosageForm: data.dosageForm, strength: data.strength,
-      }
-    }))
+    const [first, second] = await Promise.all(ids.map(loadDrug))
+    if (!signal.aborted) {
+      for (const drug of [first, second]) if (drug) drugs.value.set(drug.productId, drug)
+    }
     if (signal.aborted || interactionPair.value !== originalPair || !first || !second) return
     interactionPair.value = [first, second]
   } catch {
@@ -392,7 +453,8 @@ watch(
     onPhoto(null)
     lastPhoto.value = undefined
     // 다른 상담에 이전에 선택한 두 품목이 따라가지 않도록 한다.
-    drugNames.value.clear()
+    drugs.value.clear()
+    submittedPairs.value.clear()
     interactionPair.value = [null, null]
     interactionSubmission = undefined
     acceptedInteraction = undefined
@@ -493,6 +555,11 @@ const openPhotoPicker = async () => {
   document.getElementById('consult-photo')?.click()
 }
 
+function checkInteraction() {
+  if (!input.value.trim()) input.value = '이 두 약을 함께 복용해도 될까요?'
+  void send()
+}
+
 const send = async (chosenProductId?: number) => {
   if (needsPair.value || roomUnavailable.value || creating.value || answering.value || !hasSelectedType.value) return
 
@@ -569,6 +636,7 @@ const send = async (chosenProductId?: number) => {
 
     // 서버가 접수한 질문을 표시한 뒤에만 입력창을 비운다.
     if (pair) {
+      submittedPairs.value.set(result.message.messageId, interactionPair.value)
       acceptedInteraction = { pair, jobId: result.jobId }
       interactionSubmission = undefined
     }
@@ -607,8 +675,8 @@ const send = async (chosenProductId?: number) => {
 async function retryPhoto(jobId?: number) {
   const previous = lastPhoto.value
   if (!previous || previous.jobId !== jobId || selectedPhoto.value || input.value.trim()) return
-  onPhoto(previous.file)
   photoPicker.value?.restore(previous.file)
+  onPhoto(previous.file)
   uploadedPhotoId = previous.fileId
   input.value = previous.text
   await send()
@@ -712,82 +780,108 @@ async function retryPhoto(jobId?: number) {
             <p v-if="photoError" role="alert">{{ photoError }}</p>
             <img v-if="photoPreviewUrl" class="photo-preview" :src="photoPreviewUrl" alt="선택한 약 사진 미리보기" />
           </fieldset>
-          <article
+          <template
             v-for="(item, index) in displayedMessages"
             :key="item.messageId ?? (item.jobId ? 'job-' + item.jobId : 'demo-' + index)"
-            class="message"
-            :class="item.from"
           >
-            <p v-if="item.text">
-              {{ item.from === 'ai' ? formatConsultationText(item.text) : item.text }}
-            </p>
-            <small v-if="item.status === 'streaming'" role="status">{{ item.hasPhoto ? '사진 분석 중…' : '답변 작성 중…' }}</small>
-            <small v-if="item.from === 'ai' && item.hasPhoto && item.status === 'done'" role="status">
-              {{ item.cards?.length ? '사진 분석 완료' : '사진 분석 완료 · 식별 후보가 없어요.' }}
-            </small>
-            <small v-if="item.error" role="alert">{{ item.error }}</small>
-            <template v-if="item.from === 'ai' && item.hasPhoto && item.jobId === latestPhotoJob">
-              <button v-if="item.status === 'error' && lastPhoto?.jobId === item.jobId"
-                type="button" :disabled="creating || answering || !!selectedPhoto || !!input.trim()"
-                @click="retryPhoto(item.jobId)">같은 사진으로 다시 분석</button>
-              <button v-else-if="item.status === 'error' || (item.status === 'done' && !item.cards?.length)"
-                type="button" :disabled="creating || answering" @click="openPhotoPicker">사진 다시 첨부</button>
-            </template>
-            <template v-for="(card, cardIndex) in item.cards" :key="cardIndex">
-              <InteractionResultCard v-if="isInteractionCard(card)" :card="card" :names="drugNames" />
-              <div v-else class="result-card">
-                <strong>{{ card.title }}</strong
-                >
-                <dl v-if="card.matchedClues?.length">
-                  <div v-for="(clue, clueIndex) in card.matchedClues" :key="clueIndex">
-                    <dt>{{ clueLabels[clue.field] ?? clue.field }}</dt><dd>{{ clue.value }}</dd>
+            <InteractionDrugPicker
+              v-if="index === interactionGroups.activeIndex"
+              v-model="interactionPair"
+              :inert="creating || answering"
+            />
+            <InteractionDrugPicker
+              v-else-if="interactionGroups.groups.has(index)"
+              :model-value="interactionGroups.groups.get(index)!"
+              read-only
+            />
+            <article class="message" :class="item.from">
+              <p v-if="item.text">
+                {{ item.from === 'ai' ? formatConsultationText(item.text) : item.text }}
+              </p>
+              <small v-if="item.status === 'streaming'" role="status">{{ item.hasPhoto ? '사진 분석 중…' : '답변 작성 중…' }}</small>
+              <small v-if="item.from === 'ai' && item.hasPhoto && item.status === 'done'" role="status">
+                {{ item.cards?.length ? '사진 분석 완료' : '사진 분석 완료 · 식별 후보가 없어요.' }}
+              </small>
+              <small v-if="item.error" role="alert">{{ item.error }}</small>
+              <template v-if="item.from === 'ai' && item.hasPhoto && item.jobId === latestPhotoJob">
+                <button v-if="item.status === 'error' && lastPhoto?.jobId === item.jobId"
+                  type="button" :disabled="creating || answering || !!selectedPhoto || !!input.trim()"
+                  @click="retryPhoto(item.jobId)">같은 사진으로 다시 분석</button>
+                <button v-else-if="item.status === 'error' || (item.status === 'done' && !item.cards?.length)"
+                  type="button" :disabled="creating || answering" @click="openPhotoPicker">사진 다시 첨부</button>
+              </template>
+              <template v-for="(card, cardIndex) in item.cards" :key="cardIndex">
+                <InteractionResultCard v-if="isInteractionCard(card)" :card="card" :names="drugNames" />
+                <div v-else class="result-card">
+                  <strong>{{ card.title }}</strong
+                  >
+                  <dl v-if="card.matchedClues?.length">
+                    <div v-for="(clue, clueIndex) in card.matchedClues" :key="clueIndex">
+                      <dt>{{ clueLabels[clue.field] ?? clue.field }}</dt><dd>{{ clue.value }}</dd>
+                    </div>
+                  </dl>
+                  <span v-else>{{ formatConsultationText(card.description) }}</span>
+                  <a
+                    v-if="card.sourceUrl && /^https?:\/\//i.test(card.sourceUrl)"
+                    :href="card.sourceUrl"
+                    >{{ card.sourceName || '출처 확인' }}</a
+                  >
+                  <span v-else-if="card.sourceName">{{ card.sourceName }}</span>
+                  <button
+                    v-if="mode === 'photo' && latestPhotoJob && item.jobId === latestPhotoJob && card.productId && Number.isSafeInteger(card.productId) && card.productId > 0"
+                    type="button"
+                    class="choose-drug"
+                    :aria-pressed="selectedProduct?.productId === card.productId"
+                    :disabled="creating || answering || roomUnavailable || !!selectedPhoto || selectedProduct?.productId === card.productId"
+                    @click="send(card.productId)"
+                  >{{ selectedProduct?.productId === card.productId ? '선택한 약' : '이 약으로 상담하기' }}</button>
+                  <RouterLink
+                    v-if="card.productId && Number.isSafeInteger(card.productId) && card.productId > 0"
+                    :to="{ path: '/drugs/' + card.productId, query: { conversationId: currentId } }"
+                    >품목 상세 보기</RouterLink
+                  >
+                </div>
+              </template>
+              <div v-if="item.card" class="result-card">
+                <strong>{{
+                  item.card === 'photo' ? '식별 후보 · 타이레놀정 500mg' : '타이레놀정 500mg'
+                }}</strong
+                ><span>{{
+                  item.card === 'photo'
+                    ? '흰색 장방형 정제 · 각인을 반드시 대조하세요.'
+                    : '해열·진통에 사용하는 일반의약품'
+                }}</span>
+                <dl>
+                  <div>
+                    <dt>복용법</dt>
+                    <dd>성인 1회 1~2정, 1일 3~4회</dd>
+                  </div>
+                  <div>
+                    <dt>주의</dt>
+                    <dd>다른 아세트아미노펜 제품과 중복 복용하지 마세요.</dd>
                   </div>
                 </dl>
-                <span v-else>{{ formatConsultationText(card.description) }}</span>
-                <a
-                  v-if="card.sourceUrl && /^https?:\/\//i.test(card.sourceUrl)"
-                  :href="card.sourceUrl"
-                  >{{ card.sourceName || '출처 확인' }}</a
-                >
-                <span v-else-if="card.sourceName">{{ card.sourceName }}</span>
-                <button
-                  v-if="mode === 'photo' && latestPhotoJob && item.jobId === latestPhotoJob && card.productId && Number.isSafeInteger(card.productId) && card.productId > 0"
-                  type="button"
-                  class="choose-drug"
-                  :aria-pressed="selectedProduct?.productId === card.productId"
-                  :disabled="creating || answering || roomUnavailable || !!selectedPhoto || selectedProduct?.productId === card.productId"
-                  @click="send(card.productId)"
-                >{{ selectedProduct?.productId === card.productId ? '선택한 약' : '이 약으로 상담하기' }}</button>
-                <RouterLink
-                  v-if="card.productId && Number.isSafeInteger(card.productId) && card.productId > 0"
-                  :to="{ path: '/drugs/' + card.productId, query: { conversationId: currentId } }"
-                  >품목 상세 보기</RouterLink
-                >
               </div>
-            </template>
-            <div v-if="item.card" class="result-card">
-              <strong>{{
-                item.card === 'photo' ? '식별 후보 · 타이레놀정 500mg' : '타이레놀정 500mg'
-              }}</strong
-              ><span>{{
-                item.card === 'photo'
-                  ? '흰색 장방형 정제 · 각인을 반드시 대조하세요.'
-                  : '해열·진통에 사용하는 일반의약품'
-              }}</span>
-              <dl>
-                <div>
-                  <dt>복용법</dt>
-                  <dd>성인 1회 1~2정, 1일 3~4회</dd>
-                </div>
-                <div>
-                  <dt>주의</dt>
-                  <dd>다른 아세트아미노펜 제품과 중복 복용하지 마세요.</dd>
-                </div>
-              </dl>
-            </div>
-          </article>
+            </article>
+          </template>
           <p v-if="restoreNotice" role="status">{{ restoreNotice }}</p>
-          <InteractionDrugPicker v-if="mode === 'interaction'" v-model="interactionPair" :inert="creating || answering" />
+          <InteractionDrugPicker v-if="mode === 'interaction' && interactionGroups.activeIndex === -1" v-model="interactionPair" :inert="creating || answering" />
+          <button
+            v-if="showInteractionCheck"
+            class="interaction-check"
+            type="button"
+            :disabled="creating || answering || roomUnavailable"
+            @click="checkInteraction"
+          >
+            <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 2Q8 5 3 6v5q0 7 9 11 9-4 9-11V6q-5-1-9-4Z" />
+              <path d="m8 12 2.5 2.5L16 9" />
+            </svg>
+            병용 가능 여부 확인하기
+            <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+              <path d="m6 3 5 5-5 5" />
+            </svg>
+          </button>
         </div>
       </div>
       <form v-if="hasSelectedType" class="chat-input" :class="{ 'interaction-input': mode === 'interaction' }" @submit.prevent="send()">
@@ -905,6 +999,36 @@ async function retryPhoto(jobId?: number) {
   flex-direction: column;
   gap: 16px;
   min-height: 100%;
+}
+.interaction-check {
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 12px min(5%, 26px);
+  border: 0;
+  border-radius: 999px;
+  background: #ffca50;
+  color: var(--brand-strong);
+  font-weight: 700;
+  box-shadow: 0 5px 14px rgb(180 117 10 / 14%);
+  transition: background 150ms ease;
+}
+.interaction-check svg {
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.interaction-check:enabled:hover {
+  background: var(--accent);
+}
+.interaction-check:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
 }
 .messages {
   padding: 24px;

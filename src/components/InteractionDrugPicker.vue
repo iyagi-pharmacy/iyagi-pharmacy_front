@@ -13,6 +13,7 @@ export type DrugPair = [Drug | null, Drug | null]
 <script setup lang="ts">
 import { nextTick, onUnmounted, ref } from 'vue'
 
+defineProps<{ readOnly?: boolean }>()
 const pair = defineModel<DrugPair>({ required: true })
 const dialog = ref<HTMLDialogElement>()
 const field = ref<HTMLInputElement>()
@@ -83,7 +84,7 @@ function update(index: 0 | 1, drug: Drug | null) {
 </script>
 
 <template>
-  <section class="picker" aria-label="병용 확인 의약품">
+  <section :class="readOnly ? 'past-pair' : 'picker'" aria-label="병용 확인 의약품">
     <div class="cards">
       <template v-for="index in [0, 1] as const" :key="index">
         <span v-if="index === 1" class="plus" aria-hidden="true">+</span>
@@ -101,7 +102,7 @@ function update(index: 0 | 1, drug: Drug | null) {
             <strong>{{ pair[index].name }}</strong>
             <small>{{ details(pair[index]) }}</small>
           </div>
-          <div class="actions">
+          <div v-if="!readOnly" class="actions">
             <button
               type="button"
               :aria-label="index + 1 + '번 약 ' + (pair[index] ? '교체' : '검색')"
@@ -128,7 +129,7 @@ function update(index: 0 | 1, drug: Drug | null) {
         </div>
       </template>
     </div>
-    <dialog ref="dialog" aria-labelledby="drug-search-title" @close="resetSearch">
+    <dialog v-if="!readOnly" ref="dialog" aria-labelledby="drug-search-title" @close="resetSearch">
       <header>
         <strong id="drug-search-title">{{ slot + 1 }}번 의약품 선택</strong>
         <button type="button" @click="dialog?.close()">닫기</button>
@@ -171,6 +172,7 @@ function update(index: 0 | 1, drug: Drug | null) {
 </template>
 
 <style scoped>
+.past-pair,
 .picker {
   container-type: inline-size;
   flex: none;
