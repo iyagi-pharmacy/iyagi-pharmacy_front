@@ -212,6 +212,15 @@ it.each(['/consult?mode=photo', '/consult?mode=interaction'])(
   },
 )
 
+it.each(['symptom', 'photo', 'interaction'])('%s 상담에 AI 프로필과 입력창 안내를 표시한다', async mode => {
+  const { view } = await openConsult('/consult?mode=' + mode)
+  const profile = view.get('.ai-profile')
+  expect(profile.text()).toBe('이약이 AI')
+  expect(view.get('.message.ai').attributes('aria-labelledby')).toBe(profile.attributes('id'))
+  expect(view.get('.chat-input .consult-notice').text()).toContain('의사 또는 약사와 상담해 주세요.')
+  view.unmount()
+})
+
 it('연결 또는 답변 완료 시 서버 이력을 갱신하고 중복 말풍선을 만들지 않는다', async () => {
   const history: [string, string][] = [['USER', '첫 질문']]
   const fetchMock = vi.fn(() => Promise.resolve(historyResponse(12, history)))
@@ -229,6 +238,9 @@ it('연결 또는 답변 완료 시 서버 이력을 갱신하고 중복 말풍�
   history.push(['USER', '후속 질문'], ['ASSISTANT', '다음 답변'])
   stream.dispatchEvent(new Event('done'))
   await flushPromises()
+  expect(view.findAll('.ai-profile + .message.ai')).toHaveLength(2)
+  expect(view.find('.ai-profile + .message.user').exists()).toBe(false)
+  expect(view.findAll('.consult-notice')).toHaveLength(1)
   stream.dispatchEvent(new Event('done'))
   await flushPromises()
   expect(view.findAll('.message').map((item) => item.text())).toEqual(

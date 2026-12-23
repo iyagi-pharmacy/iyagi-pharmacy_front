@@ -781,7 +781,17 @@ async function retryPhoto(jobId?: number) {
               :model-value="interactionGroups.groups.get(index)!"
               read-only
             />
-            <article class="message" :class="item.from">
+            <div v-if="item.from === 'ai'" :id="'ai-profile-' + index" class="ai-profile">
+              <svg width="30" height="30" viewBox="0 0 32 32" aria-hidden="true">
+                <circle cx="16" cy="16" r="16" fill="var(--pending)" />
+                <path d="M16 8v4" stroke="currentColor" stroke-width="2" />
+                <circle cx="16" cy="8" r="2" fill="var(--accent)" />
+                <rect x="6" y="11" width="20" height="14" rx="6" fill="currentColor" />
+                <path d="M12 16v2m8-2v2m-6 2q2 2 4 0" fill="none" stroke="white" stroke-width="1.7" stroke-linecap="round" />
+              </svg>
+              이약이 AI
+            </div>
+            <article class="message" :class="item.from" :aria-labelledby="item.from === 'ai' ? 'ai-profile-' + index : undefined">
               <p v-if="item.text">
                 {{ item.from === 'ai' ? formatConsultationText(item.text) : item.text }}
               </p>
@@ -872,6 +882,13 @@ async function retryPhoto(jobId?: number) {
         </div>
       </div>
       <form v-if="hasSelectedType" class="chat-input" :class="{ 'interaction-input': mode === 'interaction' }" @submit.prevent="send()">
+        <p v-if="!detailError" class="consult-notice">
+          <svg width="16" height="16" viewBox="0 0 20 20" aria-hidden="true">
+            <circle cx="10" cy="10" r="8" />
+            <path d="M10 9v5m0-8v.2" />
+          </svg>
+          AI 답변은 참고용이며, 정확한 진단과 의약품 복용에 대해서는 의사 또는 약사와 상담해 주세요.
+        </p>
         <template v-if="mode !== 'interaction'">
           <input
             id="consult-photo"
@@ -1061,6 +1078,15 @@ async function retryPhoto(jobId?: number) {
   overflow-anchor: none;
   background: #faf4e6;
 }
+.ai-profile {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: -8px;
+  color: var(--brand);
+  font-size: 14px;
+  font-weight: 700;
+}
 .message {
   display: flex;
   min-width: 0;
@@ -1153,6 +1179,24 @@ h2 { overflow-wrap: anywhere; }
   border-top: 1px solid var(--border);
 }
 .chat-input.interaction-input { grid-template-columns: minmax(0, 1fr) auto; }
+.consult-notice {
+  grid-column: 1 / -1;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--muted);
+  word-break: keep-all;
+  text-wrap: pretty;
+}
+.consult-notice svg {
+  flex: none;
+  margin-top: 2px;
+}
 .chat-input input {
   min-width: 0;
   border: 0;
