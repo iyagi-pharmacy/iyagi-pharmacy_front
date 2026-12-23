@@ -857,7 +857,7 @@ async function retryPhoto(jobId?: number) {
                   type="button" :disabled="creating || answering" @click="openPhotoPicker">사진 다시 첨부</button>
               </template>
               <template v-for="(card, cardIndex) in item.cards" :key="cardIndex">
-                <InteractionResultCard v-if="isInteractionCard(card)" :card="card" :names="drugNames" />
+                <InteractionResultCard v-if="isInteractionCard(card)" :card="card" :names="drugNames" :answer="item.text" />
                 <div v-else class="result-card">
                   <strong>{{ card.title }}</strong
                   >

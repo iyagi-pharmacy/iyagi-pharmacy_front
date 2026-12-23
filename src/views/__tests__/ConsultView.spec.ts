@@ -1094,6 +1094,35 @@ function durCard(result: string) {
   }
 }
 
+it('주성분 중복과 양쪽 허가 근거를 DUR 판정과 구분하고 이력에서 복원한다', async () => {
+  const review = {
+    sharedIngredients: ['시험성분'],
+    drugs: [11, 22].map(productId => ({
+      productId, name: '제품' + productId, ingredients: ['시험성분 ' + productId + 'mg'],
+      sourceUrl: 'https://nedrug.mfds.go.kr/' + productId, notices: ['주의 문단 ' + productId],
+    })),
+  }
+  vi.stubGlobal('fetch', vi.fn(async (url: string | URL) => {
+    if (String(url).includes('/drugs/')) return Response.json({ data: review.drugs.find(d => String(url).endsWith('/' + d.productId)) })
+    return Response.json({
+      conversationId: 55, mode: 'INTERACTION',
+      messages: [{ role: 'USER', messageId: 1, jobId: 1, text: '질문' },
+        { role: 'ASSISTANT', messageId: 2, jobId: 1, text: '두 약에 시험성분이 들어 있어요.' }],
+      results: [{ ...durCard('NO_RULE_FOUND'), messageId: 2, review }],
+    })
+  }))
+  const { view } = await openConsult('/consult?conversationId=55')
+  const card = view.get('.dur-card')
+  expect(card.text()).toContain('주성분 중복 · 시험성분')
+  expect(card.text()).toContain('주의 문단 11')
+  expect(card.text()).toContain('주의 문단 22')
+  expect(card.text()).toContain('시험성분 22mg')
+  expect(card.text()).toContain('금기가 확인되지 않았어요')
+  expect(card.text()).not.toContain('조회 근거')
+  expect(card.findAll('details a')).toHaveLength(2)
+  view.unmount()
+})
+
 it.each([
   ['RULE_MATCHED', '병용금기 규칙 확인'],
   ['NO_RULE_FOUND', '조회 범위 내 병용금기 규칙 없음'],

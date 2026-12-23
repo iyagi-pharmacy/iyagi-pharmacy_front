@@ -9,7 +9,19 @@ export interface ReplyCard {
   sourceUrl?: string | null
 }
 
+export interface InteractionReview {
+  sharedIngredients: string[]
+  drugs: {
+    productId: number
+    name: string
+    ingredients: string[]
+    notices: string[]
+    sourceUrl?: string | null
+  }[]
+}
+
 export interface InteractionCard extends ReplyCard {
+  review?: InteractionReview | null
   type: 'INTERACTION'
   productIds: [number, number]
   result: 'RULE_MATCHED' | 'NO_RULE_FOUND' | 'UNDETERMINED'
